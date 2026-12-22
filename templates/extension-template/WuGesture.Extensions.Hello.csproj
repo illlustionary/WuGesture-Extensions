@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- 程序集名必须与 extension.json 的 entryAssembly 一致。 -->
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <AssemblyName>WuGesture.Extensions.Hello</AssemblyName>
+    <RootNamespace>WuGesture.Extensions.Hello</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 版本由根目录 Directory.Packages.props 统一管理，这里不写 Version。
+         ExcludeAssets="runtime" 让 SDK 程序集不复制进插件输出，运行时由宿主提供。 -->
+    <PackageReference Include="WuGesture.Extensibility" ExcludeAssets="runtime" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 便于直接把构建输出目录当作插件目录做本地调试。 -->
+    <None Update="extension.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="README.md" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

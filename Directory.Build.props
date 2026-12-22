@@ -1,0 +1,16 @@
+<Project>
+
+  <PropertyGroup>
+    <!-- TargetFramework 由各工程自行声明（net10.0-windows），这里只放全仓库共用属性。 -->
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- 打开 .NET 推荐分析器规则，让潜在缺陷在构建阶段暴露。 -->
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <Deterministic>true</Deterministic>
+    <!-- 只在 CI 中生成可复现的路径与时间戳，本地构建保持快速。 -->
+    <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
+  </PropertyGroup>
+
+</Project>

@@ -1,0 +1,20 @@
+<Project>
+
+  <PropertyGroup>
+    <!-- 集中管理全仓库包版本：各工程 PackageReference 不写 Version。 -->
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 扩展契约 SDK：由宿主仓库打包（本地 .nuget-feed 或 nuget.org），只引用、不复制源码。 -->
+    <PackageVersion Include="WuGesture.Extensibility" Version="1.0.0" />
+  </ItemGroup>
+
+  <ItemGroup Label="Testing">
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageVersion Include="xunit" Version="2.9.3" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
+    <PackageVersion Include="coverlet.collector" Version="10.1.1" />
+  </ItemGroup>
+
+</Project>

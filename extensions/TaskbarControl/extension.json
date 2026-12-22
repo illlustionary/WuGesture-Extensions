@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "wugesture.taskbar-control",
+  "name": "任务栏控制",
+  "version": "1.0.0",
+  "author": "illlustionary",
+  "description": "完全隐藏、显示或切换主任务栏与所有副任务栏，可由手势、边缘操作或宿主扩展页手动执行。",
+  "entryAssembly": "WuGesture.Extensions.TaskbarControl.dll",
+  "entryType": "WuGesture.Extensions.TaskbarControl.TaskbarExtension",
+  "apiVersion": 1,
+  "minHostVersion": "1.18.0",
+  "license": "MIT",
+  "homepage": ""
+}

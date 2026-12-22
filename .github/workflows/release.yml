@@ -1,0 +1,122 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "*-v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      # Tags look like <short-name>-v<semver>, for example taskbar-control-v1.0.0.
+      # Keep the short-name -> plugin directory map in sync with the plugin table in README.md.
+      - name: Resolve plugin from tag
+        id: plugin
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -notmatch '^(?<short>[a-z0-9]+(?:-[a-z0-9]+)*)-v(?<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$') {
+            throw "Unsupported release tag '$tag'. Expected <short-name>-v<semver>, for example taskbar-control-v1.0.0."
+          }
+          $shortName = $Matches['short']
+          $version = $Matches['version']
+
+          $pluginMap = @{
+            'taskbar-control' = 'TaskbarControl'
+          }
+          if (-not $pluginMap.ContainsKey($shortName)) {
+            throw "Unknown plugin short name '$shortName'. Add it to the plugin map in .github/workflows/release.yml."
+          }
+          $plugin = $pluginMap[$shortName]
+
+          # The tag version must match extension.json so the release asset name is predictable.
+          $manifestPath = Join-Path 'extensions' (Join-Path $plugin 'extension.json')
+          if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+            throw "Manifest not found: $manifestPath"
+          }
+          $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+          $manifestId = [string]$manifest.id
+          $manifestVersion = [string]$manifest.version
+          if ([string]::IsNullOrWhiteSpace($manifestId) -or [string]::IsNullOrWhiteSpace($manifestVersion)) {
+            throw "Manifest $manifestPath must define id and version."
+          }
+          if ($manifestVersion -ne $version) {
+            throw "Tag version '$version' does not match extension.json version '$manifestVersion' for $plugin."
+          }
+
+          "short-name=$shortName" >> $env:GITHUB_OUTPUT
+          "plugin=$plugin" >> $env:GITHUB_OUTPUT
+          "id=$manifestId" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Resolved plugin '$plugin' (id=$manifestId, version=$version)."
+
+      # Tags do not trigger ci.yml, so run the build and test gates here before publishing.
+      - name: Build
+        run: dotnet build WuGesture.Extensions.slnx --nologo -warnaserror
+
+      - name: Test
+        run: dotnet test WuGesture.Extensions.slnx --no-build --nologo
+
+      - name: Pack plugin
+        id: pack
+        shell: pwsh
+        env:
+          PLUGIN: ${{ steps.plugin.outputs.plugin }}
+          EXTENSION_ID: ${{ steps.plugin.outputs.id }}
+          VERSION: ${{ steps.plugin.outputs.version }}
+        run: |
+          & ./scripts/pack.ps1 -Plugin $env:PLUGIN -Configuration Release
+          if ($LASTEXITCODE -ne 0) {
+            throw "scripts/pack.ps1 failed with exit code $LASTEXITCODE."
+          }
+          $expected = "artifacts/$($env:EXTENSION_ID)-$($env:VERSION).zip"
+          if (-not (Test-Path -LiteralPath $expected -PathType Leaf)) {
+            throw "Expected release asset was not produced: $expected"
+          }
+          "zip-path=$expected" >> $env:GITHUB_OUTPUT
+          Write-Host "Release asset: $expected"
+
+      - name: Create GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          ZIP_PATH: ${{ steps.pack.outputs.zip-path }}
+          EXTENSION_ID: ${{ steps.plugin.outputs.id }}
+          SHORT_NAME: ${{ steps.plugin.outputs.short-name }}
+          VERSION: ${{ steps.plugin.outputs.version }}
+        run: |
+          # Re-runs are idempotent: upload to an existing release instead of failing.
+          gh release view $env:TAG 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:TAG $env:ZIP_PATH --clobber
+            if ($LASTEXITCODE -ne 0) {
+              throw "gh release upload failed with exit code $LASTEXITCODE."
+            }
+          } else {
+            $title = "$($env:SHORT_NAME) v$($env:VERSION)"
+            $notes = "WuGesture extension $($env:EXTENSION_ID) v$($env:VERSION). Install: extract the attached zip into %AppData%\WuGesture\extensions\$($env:EXTENSION_ID)\ (portable mode: <app directory>\extensions\$($env:EXTENSION_ID)\). The installation folder name must equal the extension id."
+            gh release create $env:TAG $env:ZIP_PATH --title $title --notes $notes
+            if ($LASTEXITCODE -ne 0) {
+              throw "gh release create failed with exit code $LASTEXITCODE."
+            }
+          }

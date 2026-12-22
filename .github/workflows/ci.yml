@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      # TreatWarningsAsErrors is also set in Directory.Build.props; keep -warnaserror as a guard.
+      - name: Build
+        run: dotnet build WuGesture.Extensions.slnx --nologo -warnaserror
+
+      - name: Test
+        run: dotnet test WuGesture.Extensions.slnx --no-build --nologo
+
+      - name: Check formatting
+        run: dotnet format WuGesture.Extensions.slnx --verify-no-changes --verbosity minimal

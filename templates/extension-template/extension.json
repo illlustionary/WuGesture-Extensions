@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "com.example.hello",
+  "name": "示例扩展",
+  "version": "1.0.0",
+  "author": "Your Name",
+  "description": "WuGesture 扩展模板，提供一个示例动作。",
+  "entryAssembly": "WuGesture.Extensions.Hello.dll",
+  "entryType": "WuGesture.Extensions.Hello.HelloExtension",
+  "apiVersion": 1,
+  "minHostVersion": "1.18.0",
+  "license": "MIT",
+  "homepage": ""
+}

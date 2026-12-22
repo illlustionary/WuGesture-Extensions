@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/extensions/">
+    <Project Path="extensions/TaskbarControl/WuGesture.Extensions.TaskbarControl.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/WuGesture.Extensions.Tests/WuGesture.Extensions.Tests.csproj" />
+  </Folder>
+</Solution>
