@@ -5,11 +5,6 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
 
-  <ItemGroup>
-    <!-- 扩展契约 SDK：由宿主仓库打包（本地 .nuget-feed 或 nuget.org），只引用、不复制源码。 -->
-    <PackageVersion Include="WuGesture.Extensibility" Version="1.0.0" />
-  </ItemGroup>
-
   <ItemGroup Label="Testing">
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageVersion Include="xunit" Version="2.9.3" />

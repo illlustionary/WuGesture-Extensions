@@ -5,8 +5,8 @@ obj/
 # 打包输出
 artifacts/
 
-# 本地 SDK NuGet 源（由宿主仓库产出，不入库）
-.nuget-feed/
+# CI 检出的宿主仓库（deps/WuGesture），仅 workflow 使用，不入库
+deps/
 
 # IDE 与用户本地文件
 .vs/

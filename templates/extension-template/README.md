@@ -6,8 +6,8 @@
 
 | 文件 | 作用 |
 | --- | --- |
-| `extension.json` | 扩展清单（占位 ID `com.example.hello`） |
-| `WuGesture.Extensions.Hello.csproj` | 插件工程，引用 `WuGesture.Extensibility` 且不复制 SDK dll |
+| `extension.json` | 扩展清单（占位 ID `com.example.hello`，许可 `AGPL-3.0-only`） |
+| `WuGesture.Extensions.Hello.csproj` | 插件工程，通过 `<ProjectReference Include="$(WuGestureSdkProject)">` 引用宿主 SDK 工程（`<Private>false</Private>`，不复制 SDK dll） |
 | `HelloExtension.cs` | 入口类型 `WuGesture.Extensions.Hello.HelloExtension`，实现 `IWuGestureExtension` 与 `hello` 动作 |
 | `README.md` | 本说明 |
 
@@ -18,13 +18,20 @@
    - `id` 改为你的反向域名式 ID（满足 `^[a-z0-9][a-z0-9.-]{1,63}$`，如 `github.<user>.<name>` 或 `com.<domain>.<name>`）；**不得占用 `wugesture.` 前缀**（官方插件专用）。
    - `name` 改为中文显示名，`author`、`description`、`homepage` 按需填写。
    - `version` 从 `1.0.0` 起按语义化版本维护；`minHostVersion` 填实际接入的最低宿主版本，不得虚标；`apiVersion` 保持 `1`（除非宿主契约升级）。
-   - `license` 声明插件许可（仅接受 MIT / BSD-2-Clause / Apache-2.0）。
+   - `license` 声明插件许可：仓库统一 `AGPL-3.0-only`；插件目录如自带 `LICENSE` 则须与之一致（仅接受 `AGPL-3.0-only` 或与 AGPL-3.0 兼容的宽松许可 MIT / BSD-2-Clause / Apache-2.0）。
 3. **重命名工程与程序集**：把 `WuGesture.Extensions.Hello.csproj` 重命名为 `WuGesture.Extensions.<PluginName>.csproj`，并把其中的 `AssemblyName` 与 `RootNamespace` 改为 `WuGesture.Extensions.<PluginName>`，同时更新 `extension.json` 的 `entryAssembly` 为 `WuGesture.Extensions.<PluginName>.dll`。
 4. **重命名代码**：把 `HelloExtension.cs` 重命名为 `MyExtension.cs`，命名空间与类名改为你的入口类型，并同步修改 `extension.json` 的 `entryType`（格式：`命名空间.类名`，类须为公共、非抽象、带公共无参构造函数）。动作 `Id` 一经发布不得改名或复用。
 5. **替换动作**：把 `hello` 示例动作替换为实际功能；示例动作只写一条 `Debug.WriteLine` 日志，不使用 `ShowToast`。动作入口内可 `try/catch` 做记录/清理，但**必须重新抛出异常**（`throw;`），由宿主 `ExtensionManager.TryExecute` 捕获并转为失败结果；业务失败用抛异常表达（可用 `InvalidOperationException`），不得吞异常；涉及系统状态修改时实现 `IDisposable`，在 `Dispose` 中恢复原状且 `Dispose` 不得抛异常。
 6. **写插件 README**：替换本文件为插件文档，至少包含：功能、动作列表、建议手势绑定、系统影响、恢复方法、已知限制、`minHostVersion`。
-7. **加入解决方案**：在 `WuGesture.Extensions.slnx` 的 `/extensions/` 文件夹中添加你的 `.csproj`。
+7. **加入解决方案**：在 `WuGesture.Extensions.slnx` 的 `/extensions/` 文件夹中添加你的 `.csproj`；并在 `tests/WuGesture.Extensions.Tests/WuGesture.Extensions.Tests.csproj` 追加对插件工程的 `<ProjectReference>`（测试工程已通过 `<ProjectReference Include="$(WuGestureSdkProject)" />` 引用 SDK，无需重复添加）。
 8. **构建与打包**：
+
+   模板工程通过 `$(WuGestureSdkProject)` 引用宿主 SDK 工程，该属性由根 `Directory.Build.props` 解析：
+
+   - 存在 `deps/WuGesture/src/WuGesture.Extensibility/WuGesture.Extensibility.csproj` 时用它（CI 在 `setup-dotnet` 之后通过 `Check out WuGesture host (SDK)` 把宿主 `v1.18.0` 检出到 `deps/WuGesture`）；
+   - 否则回退到并排宿主仓库 `..\WuGesture\src\WuGesture.Extensibility\WuGesture.Extensibility.csproj`（如 `D:\Workspace\WuGesture`）。
+
+   本地构建前需保证并排宿主仓库存在；CI 会自动检出宿主 SDK（需宿主 `v1.18.0` 正式发行后可用）。
 
    ```powershell
    dotnet build WuGesture.Extensions.slnx -warnaserror
@@ -35,8 +42,9 @@
 
 ## 注意
 
-- `PackageReference` 不写 `Version`（由根目录 `Directory.Packages.props` 集中管理）；保留 `ExcludeAssets="runtime"`，否则 SDK dll 会被复制进插件输出，打包脚本会拒绝。
+- SDK 不再是 NuGet 包：不要添加 `<PackageReference Include="WuGesture.Extensibility" ... />`（仓库没有 `nuget.config` / `.nuget-feed/`，也不再发布 nupkg）。沿用模板中的 `<ProjectReference Include="$(WuGestureSdkProject)"><Private>false</Private></ProjectReference>`，**保留 `<Private>false</Private>`**，否则 `WuGesture.Extensibility.dll` 会被复制进插件输出，打包脚本会拒绝。测试工程需要 SDK 运行时程序集，使用 `<ProjectReference Include="$(WuGestureSdkProject)" />`（不设 `Private=false`）。
+- 不要复制 SDK 源码进本仓库，不要提交/打包 SDK dll；`Directory.Packages.props` 只管理测试包版本（`PackageReference` 不写 `Version`），无需也不应添加 SDK 包条目。
 - 不要引用 `WuGesture.App` 或任何宿主内部程序集，不要复制宿主源码。
-- 复用第三方代码前必须先更新根目录 `THIRD-PARTY-NOTICES.md` 并保留原版权声明；EPL-2.0 代码一律不得引入。
-- 新建 `.cs` 文件首行保留 `// SPDX-License-Identifier: MIT`。
+- 复用第三方代码前必须先更新根目录 `THIRD-PARTY-NOTICES.md` 并保留原版权声明；仅限与 AGPL-3.0-only 兼容的 MIT / BSD-2-Clause / Apache-2.0，EPL-2.0 代码一律不得引入。
+- 新建 `.cs` 文件首行保留 `// SPDX-License-Identifier: AGPL-3.0-only`。
 - 动作失败与异常均以抛异常交给宿主表达（`catch` 记录后 `throw;`），不要用返回值静默失败；`ExtensionActionContext.ShowToast` 在 v1 三条入口均为 `null`，不要依赖它做失败反馈或成功提示。

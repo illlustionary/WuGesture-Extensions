@@ -20,8 +20,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- 测试运行时需要 SDK 程序集提供契约类型（宿主中由宿主程序集提供）。 -->
-    <PackageReference Include="WuGesture.Extensibility" />
+    <!-- 测试运行时需要 SDK 程序集提供契约类型（宿主中由宿主程序集提供）。
+         SDK 工程路径由根目录 Directory.Build.props 按 deps\WuGesture 或并排 ..\WuGesture 解析。 -->
+    <ProjectReference Include="$(WuGestureSdkProject)" />
   </ItemGroup>
 
   <ItemGroup>

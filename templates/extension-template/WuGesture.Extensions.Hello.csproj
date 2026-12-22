@@ -8,9 +8,11 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- 版本由根目录 Directory.Packages.props 统一管理，这里不写 Version。
-         ExcludeAssets="runtime" 让 SDK 程序集不复制进插件输出，运行时由宿主提供。 -->
-    <PackageReference Include="WuGesture.Extensibility" ExcludeAssets="runtime" PrivateAssets="all" />
+    <!-- 直接引用宿主仓库的 SDK 工程（AGPL-3.0-only）；不复制源码、不复制 dll 到插件输出。
+         SDK 工程路径由根目录 Directory.Build.props 按 deps\WuGesture 或并排 ..\WuGesture 解析。 -->
+    <ProjectReference Include="$(WuGestureSdkProject)">
+      <Private>false</Private>
+    </ProjectReference>
   </ItemGroup>
 
   <ItemGroup>

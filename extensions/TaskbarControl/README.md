@@ -6,7 +6,7 @@
 | 版本 | `1.0.0` |
 | 最低宿主版本 | `1.18.0` |
 | 契约版本 `apiVersion` | `1` |
-| 许可 | MIT |
+| 许可 | AGPL-3.0-only |
 | 作者 | illlustionary |
 
 ## 功能简介
@@ -80,4 +80,4 @@
 
 ## 许可
 
-MIT，Copyright (C) 2026 illlustionary。仓库根目录 `LICENSE` 为仓库级许可；本插件未复用第三方代码。
+AGPL-3.0-only，Copyright (C) 2026 illlustionary。仓库根目录 `LICENSE` 为 AGPL-3.0 全文（仓库级许可）；本插件未复用第三方代码，只通过 `ProjectReference` 引用宿主 SDK 工程（`WuGesture.Extensibility`，同为 AGPL-3.0-only），不复制 SDK 源码、不打包 SDK dll。

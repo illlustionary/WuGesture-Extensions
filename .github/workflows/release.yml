@@ -27,14 +27,16 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      # SDK package is attached to the host v1.18.0 GitHub Release (plan 1).
-      # The URL only works once that release is published; local builds pack the SDK into .nuget-feed/ instead.
-      - name: Prepare SDK NuGet feed
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force -Path '.nuget-feed' | Out-Null
-          Invoke-WebRequest -Uri 'https://github.com/illlustionary/WuGesture/releases/download/v1.18.0/WuGesture.Extensibility.1.0.0.nupkg' -OutFile '.nuget-feed/WuGesture.Extensibility.1.0.0.nupkg'
+      # The plugin repo references the host SDK project (AGPL-3.0-only) instead of a NuGet package.
+      # Check out the WuGesture host at the pinned tag v1.18.0 (available after that release is published)
+      # so Directory.Build.props resolves WuGestureSdkProject to deps/WuGesture/src/WuGesture.Extensibility/WuGesture.Extensibility.csproj.
+      - name: Check out WuGesture host (SDK)
+        uses: actions/checkout@v4
+        with:
+          repository: illlustionary/WuGesture
+          ref: v1.18.0
+          path: deps/WuGesture
+          fetch-depth: 1
 
       # Tags look like <short-name>-v<semver>, for example taskbar-control-v1.0.0.
       # Keep the short-name -> plugin directory map in sync with the plugin table in README.md.

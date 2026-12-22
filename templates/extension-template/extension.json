@@ -9,6 +9,6 @@
   "entryType": "WuGesture.Extensions.Hello.HelloExtension",
   "apiVersion": 1,
   "minHostVersion": "1.18.0",
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "homepage": ""
 }

@@ -151,7 +151,7 @@ function Invoke-PackPlugin {
     # The SDK assembly must come from the host at runtime; it must never ship inside a plugin.
     $sdkAssemblyPath = Join-Path $outputDirectory 'WuGesture.Extensibility.dll'
     if (Test-Path -LiteralPath $sdkAssemblyPath -PathType Leaf) {
-        throw "Build output must not contain WuGesture.Extensibility.dll: $outputDirectory. Check ExcludeAssets=""runtime"" on the WuGesture.Extensibility PackageReference."
+        throw "Build output must not contain WuGesture.Extensibility.dll: $outputDirectory. Check that the WuGesture.Extensibility ProjectReference (WuGestureSdkProject) has Private=false."
     }
 
     $entryAssemblyPath = Join-Path $outputDirectory $entryAssembly

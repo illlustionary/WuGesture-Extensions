@@ -13,6 +13,15 @@
     <EnableSourceLink>false</EnableSourceLink>
     <!-- 只在 CI 中生成可复现的路径与时间戳，本地构建保持快速。 -->
     <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
+    <!-- 全仓库工程许可元数据统一为 AGPL-3.0-only（与宿主、SDK 一致）。 -->
+    <PackageLicenseExpression>AGPL-3.0-only</PackageLicenseExpression>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <!-- 宿主 SDK 工程路径：CI 中宿主 checkout 到 deps/WuGesture 时优先使用；否则回退到本机并排的 ..\WuGesture。
+         插件与测试工程通过 ProjectReference 引用它（插件侧设 Private=false，不复制 SDK 程序集）。 -->
+    <WuGestureSdkProject Condition="Exists('$(MSBuildThisFileDirectory)deps\WuGesture\src\WuGesture.Extensibility\WuGesture.Extensibility.csproj')">$(MSBuildThisFileDirectory)deps\WuGesture\src\WuGesture.Extensibility\WuGesture.Extensibility.csproj</WuGestureSdkProject>
+    <WuGestureSdkProject Condition="'$(WuGestureSdkProject)' == ''">$(MSBuildThisFileDirectory)..\WuGesture\src\WuGesture.Extensibility\WuGesture.Extensibility.csproj</WuGestureSdkProject>
   </PropertyGroup>
 
 </Project>

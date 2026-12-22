@@ -1,7 +1,7 @@
 # AGENTS.md — WuGesture.Extensions 插件仓库约束
 
-> 本文件放在 `WuGesture.Extensions` 仓库根目录。它约束三类读者：贡献者、代码审查者、以及在本仓库工作的 AI 代理。  
-> 宿主仓库 `WuGesture`（AGPL-3.0-only）是唯一的扩展契约来源；本仓库只放插件实现。
+> 本文件放在 `WuGesture.Extensions` 仓库根目录。它约束三类读者：贡献者、代码审查者、以及在本仓库工作的 AI 代理。
+> 宿主仓库 `WuGesture`（AGPL-3.0-only）是唯一的扩展契约来源；本仓库只放插件实现，许可与宿主、SDK 统一为 **AGPL-3.0-only**。
 
 ## 1. 仓库定位
 
@@ -12,22 +12,23 @@
 
 ## 2. 许可与版权（硬约束）
 
-| 对象                            | 许可                | 说明                                                     |
-| ----------------------------- | ----------------- | ------------------------------------------------------ |
-| 本仓库代码                         | **MIT**           | 根目录 `LICENSE`，Copyright (C) 2026 illlustionary；各插件默认沿用 |
-| SDK `WuGesture.Extensibility` | **MIT**           | 位于宿主仓库，单独以 NuGet 发布；本仓库只引用，不复制源码                       |
-| 宿主 WuGesture                  | **AGPL-3.0-only** | 不因本仓库或任何插件而改变                                          |
+| 对象                            | 许可                    | 说明                                                                                                      |
+| ----------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------- |
+| 本仓库代码                         | **AGPL-3.0-only**     | 根目录 `LICENSE` 为 AGPL-3.0 全文（与宿主 `LICENSE.txt` 一致），Copyright (C) 2026 illlustionary；各插件默认沿用                 |
+| SDK `WuGesture.Extensibility` | **AGPL-3.0-only**     | 位于宿主仓库 `src/WuGesture.Extensibility/`，与宿主许可一致；本仓库只按工程引用使用，不复制源码、不提交/打包 dll，不再以 NuGet/nupkg 分发 |
+| 宿主 WuGesture                  | **AGPL-3.0-only**     | 不因本仓库或任何插件而改变                                                                                           |
 
 规则：
 
-1. **SPDX**：每个新建 `.cs` 文件首行可标注 `// SPDX-License-Identifier: MIT`。
-2. **允许复用的宽松许可代码**：MIT、BSD-2-Clause、Apache-2.0。复用（包括改写）时：
+1. **SPDX**：每个 `.cs` 文件首行标注 `// SPDX-License-Identifier: AGPL-3.0-only`。
+2. **允许复用的宽松许可代码**：仅限与 AGPL-3.0-only 兼容的 MIT、BSD-2-Clause、Apache-2.0。复用（包括改写）时：
    - 保留原版权声明、许可全文与免责声明；
    - 在 `THIRD-PARTY-NOTICES.md` 登记：来源 URL、原许可、被复用的文件/函数；
    - 在被复用的文件头注明来源与许可。
-3. **禁止复制 EPL-2.0 代码**（例如 Buttery Taskbar 2）：EPL-2.0 属弱 copyleft，与 GPL 系许可不兼容，不能混进 MIT 仓库。只允许借鉴其**行为与思路**，按 Win32 API 独立实现，不照抄代码结构、注释与命名。
-4. **禁止引用宿主内部**：插件不得引用 `WuGesture.App` 或任何宿主内部程序集，也不得复制宿主内部源码；只依赖 SDK 契约。否则插件可能被认定为衍生作品，MIT 边界失效。
-5. **插件目录自带许可**：若某插件在自身目录放 `LICENSE`，以该文件为准；仅接受宽松许可（MIT / BSD-2 / Apache-2.0），并在 `extension.json` 的 `license` 字段声明。
+   - AGPL-3.0 许可的代码来自宿主仓库，只按契约与工程引用（`ProjectReference`）使用，不得复制宿主内部源码进本仓库。
+3. **禁止复制 EPL-2.0 代码**（例如 Buttery Taskbar 2）：EPL-2.0 属弱 copyleft，与 AGPL/GPL 系许可不兼容，不能混进本仓库。只允许借鉴其**行为与思路**，按 Win32 API 独立实现，不照抄代码结构、注释与命名。
+4. **禁止引用宿主内部**：插件不得引用 `WuGesture.App` 或任何宿主内部程序集，也不得复制宿主内部源码；只依赖 SDK 契约（通过宿主 SDK 工程的 `ProjectReference`）。否则插件可能被认定为宿主衍生作品并突破许可边界。
+5. **插件目录自带许可**：若某插件在自身目录放 `LICENSE`，以该文件为准；仅接受 `AGPL-3.0-only` 或与 AGPL-3.0 兼容的宽松许可（MIT / BSD-2 / Apache-2.0）并符合本仓库 AGPL-3.0-only 许可，同时须在 `extension.json` 的 `license` 字段声明（当前仓库统一为 `AGPL-3.0-only`）。
 6. 不得移除或篡改任何第三方版权声明；不得把他人代码宣称为自有原创。
 
 > 以上为工程层面的许可安排，不构成法律意见；重大合规判断请咨询专业人士。
@@ -36,11 +37,12 @@
 
 ```text
 WuGesture.Extensions/
-├─ LICENSE                     # MIT（仓库级）
+├─ LICENSE                     # AGPL-3.0-only（AGPL-3.0 全文，仓库级）
 ├─ THIRD-PARTY-NOTICES.md      # 复用代码登记（见第 9 节模板）
 ├─ README.md                   # 仓库说明与插件列表
-├─ Directory.Build.props       # net10.0-windows、Nullable、TreatWarningsAsErrors
-├─ Directory.Packages.props    # 集中管理 SDK 包版本
+├─ AGENTS.md                   # 本文件
+├─ Directory.Build.props       # 公共构建属性、AGPL-3.0-only 许可元数据、WuGestureSdkProject 条件路径
+├─ Directory.Packages.props    # 集中管理测试包版本（SDK 不再是 NuGet 包）
 ├─ WuGesture.Extensions.slnx
 ├─ extensions/
 │  └─ TaskbarControl/
@@ -50,8 +52,10 @@ WuGesture.Extensions/
 │     └─ README.md
 ├─ shared/                     # 跨插件共享源码（如有）
 ├─ templates/extension-template/
+├─ tests/WuGesture.Extensions.Tests/
 ├─ scripts/pack.ps1
-└─ .github/workflows/ci.yml、release.yml
+├─ .github/workflows/ci.yml、release.yml
+└─ deps/WuGesture/             # CI 检出的宿主仓库（仅 workflow 使用，不入库）
 ```
 
 - **插件 ID**：官方插件占 `wugesture.*` 前缀；第三方插件必须使用自有命名空间（如 `github.<user>.<name>`、`com.<domain>.<name>`），不得占用 `wugesture.`。
@@ -62,12 +66,26 @@ WuGesture.Extensions/
 
 `extension.json` 必填字段：`schemaVersion`、`id`、`name`、`version`、`entryAssembly`、`entryType`、`apiVersion`、`minHostVersion`、`license`；建议填写 `author`、`description`、`homepage`。
 
-## 4. SDK 共享方式（单一来源）
+## 4. SDK 引用方式（单一来源，不使用 NuGet）
 
-- SDK 源码只在宿主仓库 `src/WuGesture.Extensibility/` 维护；宿主发布时产出 NuGet 包 `WuGesture.Extensibility`。
-- 本仓库通过 `Directory.Packages.props` 固定 SDK 版本，插件用 `<PackageReference Include="WuGesture.Extensibility" Version="..." />` 引用，**不拷贝 SDK 源码、不提交 SDK dll**。
-- 插件输出目录不得包含 SDK 程序集，运行时由宿主提供。
-- 若早期尚未发布 NuGet，可在 `nuget.config` 指向本地/CI 产出的 nupkg 目录；仍不允许把 SDK 源码复制进本仓库。
+- SDK 源码只在宿主仓库 `src/WuGesture.Extensibility/` 维护（AGPL-3.0-only）；本仓库不复制 SDK 源码、不提交或打包 SDK dll，也不再发布或使用 `WuGesture.Extensibility` NuGet 包（无 `nuget.config`、无 `.nuget-feed/`、无 nupkg）。
+- 根 `Directory.Build.props` 定义 `WuGestureSdkProject`，按路径存在性二选一指向宿主 SDK 工程：
+  - 存在 `deps\WuGesture\src\WuGesture.Extensibility\WuGesture.Extensibility.csproj` → 使用它（CI 将宿主仓库检出到 `deps/WuGesture`）；
+  - 否则回退到 `..\WuGesture\src\WuGesture.Extensibility\WuGesture.Extensibility.csproj`（本地与宿主仓库并排，如 `D:\Workspace\WuGesture`）。
+- 插件与模板工程以 `ProjectReference` 引用 SDK 工程，并设置 `<Private>false</Private>`，不把 SDK 程序集复制到插件输出：
+
+  ```xml
+  <ProjectReference Include="$(WuGestureSdkProject)">
+    <Private>false</Private>
+  </ProjectReference>
+  ```
+
+  测试工程需要 SDK 运行时程序集，使用 `<ProjectReference Include="$(WuGestureSdkProject)" />`（不设 `Private=false`）；这不影响插件打包产物。
+- 插件输出目录与发布 zip 不得包含 `WuGesture.Extensibility.dll`，运行时由宿主提供；`scripts/pack.ps1` 发现即报错退出。
+- 获取 SDK 的两种方式（推荐 ①）：
+  1. **引用宿主 SDK 工程（推荐）**：CI 在 `.github/workflows/ci.yml` / `release.yml` 中把宿主仓库固定 tag `v1.18.0` 检出到 `deps/WuGesture`（`fetch-depth: 1`；需宿主 `v1.18.0` 正式发行后可用）；本地将宿主仓库克隆到并排目录 `..\WuGesture`，保证 `..\WuGesture\src\WuGesture.Extensibility\WuGesture.Extensibility.csproj` 存在。
+  2. **引用宿主 Release ZIP 中的 SDK dll（备选）**：下载宿主 Release 资产 `WuGesture-v1.18.0-windows-x64.zip`（宿主 `v1.18.0` Release 只附带该发行包，SDK 程序集随宿主发行 ZIP 提供，不再附 nupkg），解压取出 `WuGesture.Extensibility.dll` 后以 `<Reference Include="WuGesture.Extensibility"><HintPath>...</HintPath><Private>false</Private></Reference>` 仅作编译引用，仍不得复制到插件输出。
+- 升级 SDK/契约时：更新 workflow 中固定的宿主 `ref`，核对 `extension.json` 的 `apiVersion` / `minHostVersion`、本文件与本仓库文档，并把结论同步写入跨仓库协作文档 `D:\Workspace\WuGesture-Shared\扩展系统协作.md`。
 
 ## 5. 行为与安全
 
@@ -81,7 +99,9 @@ WuGesture.Extensions/
 ## 6. 构建、测试与发布
 
 - 构建：`dotnet build WuGesture.Extensions.slnx -warnaserror`；测试：`dotnet test`；格式：`dotnet format --verify-no-changes`。
-- CI 按插件路径过滤；标签命名 `<短名>-v<semver>`（如 `taskbar-control-v1.0.0`）；Release 资产 `<id>-<version>.zip`，内容为插件 dll + `extension.json` + README。
+- 本地构建需并排存在宿主仓库 `..\WuGesture`（或已检出宿主到 `deps/WuGesture`）以解析 SDK 工程；CI 在插件代码 checkout 与 `setup-dotnet` 之后、`dotnet build` 之前先执行 `Check out WuGesture host (SDK)`，把宿主仓库 `illlustionary/WuGesture` 固定 tag `v1.18.0` 检出到 `deps/WuGesture`（该 tag 需宿主 `v1.18.0` 正式发行后可用）。
+- CI 按插件路径过滤；标签命名 `<短名>-v<semver>`（如 `taskbar-control-v1.0.0`）；Release 资产 `<id>-<version>.zip`，内容为插件入口程序集 dll + `extension.json` + README，不含 `WuGesture.Extensibility.dll`。
+- 许可元数据：根 `LICENSE` 为 AGPL-3.0 全文；`Directory.Build.props` 的 `PackageLicenseExpression` 为 `AGPL-3.0-only`；`extension.json` 的 `license` 为 `AGPL-3.0-only`。
 - 发版前本地门禁全绿；不得跳过警告或测试。
 
 ## 7. 文档
@@ -97,15 +117,17 @@ WuGesture.Extensions/
 3. 不擅自新增第三方依赖；需要时先说明理由并征得同意。
 4. 不修改宿主仓库（`D:\Workspace\WuGesture`），除非用户另行授权。
 5. 复用第三方代码前必须先更新 `THIRD-PARTY-NOTICES.md`。
-6. 完成某项需要宿主侧配合、确认或契约变更的事项后，须及时追加写入跨仓库协作文档 `D:\Workspace\WuGesture-Shared\扩展系统协作.md`（只追加结论，不改写他人记录、不在共享目录放代码/脚本/dll；功能收尾时再落回宿主设计文档与本仓库文档）。
+6. **跨仓库协作文档长期维护**：修改任何影响扩展系统的代码或文档后，必须同步更新跨仓库协作文档 `D:\Workspace\WuGesture-Shared\扩展系统协作.md`（契约摘要、已确认约定、待确认问题、变更记录；只追加结论、不改写他人记录、不在共享目录放代码/脚本/dll）。功能收尾时再落回宿主设计文档与本仓库文档；不要只在对话里口头说明。
 
 ## 9. 参考项目与致谢
 
-| 项目                                                                                    | 许可           | 借鉴范围                        | 是否可复制代码                 |
-| ------------------------------------------------------------------------------------- | ------------ | --------------------------- | ----------------------- |
-| [task-homie](https://github.com/ihameed/task-homie)（Imran Hameed，C++）                 | BSD-2-Clause | 完全隐藏自动隐藏任务栏及其残留像素、禁用贴边唤出的思路 | 可，但须保留 BSD 版权声明与免责声明并登记 |
-| [Buttery Taskbar](https://github.com/CrypticButter/ButteryTaskbar)（Luis Thiam-Nye，C#） | MIT          | 任务栏随开始菜单显示/隐藏、Win 键唤出的交互思路  | 可，但须保留 MIT 声明并登记        |
-| [Buttery Taskbar 2](https://github.com/LuisThiamNye/ButteryTaskbar2)（Jai）             | EPL-2.0      | 仅借鉴行为与产品思路                  | **否**                   |
+下表「许可」列为参考项目自身的许可事实；在本仓库 AGPL-3.0-only 下仅允许复用与其兼容的宽松许可代码（MIT / BSD-2-Clause / Apache-2.0），EPL-2.0 不兼容、只可参考行为思路。
+
+| 项目                                                                                    | 许可           | 借鉴范围                        | 是否可复制代码                                       |
+| ------------------------------------------------------------------------------------- | ------------ | --------------------------- | ---------------------------------------------- |
+| [task-homie](https://github.com/ihameed/task-homie)（Imran Hameed，C++）                 | BSD-2-Clause | 完全隐藏自动隐藏任务栏及其残留像素、禁用贴边唤出的思路 | 可（与 AGPL-3.0-only 兼容），须保留 BSD 版权声明与免责声明并登记     |
+| [Buttery Taskbar](https://github.com/CrypticButter/ButteryTaskbar)（Luis Thiam-Nye，C#） | MIT          | 任务栏随开始菜单显示/隐藏、Win 键唤出的交互思路  | 可（MIT 与 AGPL-3.0-only 兼容），须保留 MIT 声明并登记          |
+| [Buttery Taskbar 2](https://github.com/LuisThiamNye/ButteryTaskbar2)（Jai）             | EPL-2.0      | 仅借鉴行为与产品思路                  | **否**（EPL-2.0 与 AGPL/GPL 系许可不兼容，禁止复制代码、注释与命名） |
 
 ### `THIRD-PARTY-NOTICES.md` 模板
 
@@ -119,28 +141,6 @@ WuGesture.Extensions/
 - 许可全文：见 <链接或随附 LICENSE 文件>
 ```
 
-### 附：MIT LICENSE 文本（用于仓库根 `LICENSE`）
+### 仓库根 `LICENSE`
 
-```text
-MIT License
-
-Copyright (c) 2026 illlustionary
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
+根目录 `LICENSE` 为 AGPL-3.0 全文（与宿主仓库 `LICENSE.txt` 逐字节一致，Copyright (C) 2026 illlustionary），全文以该文件为准，不在本文重复粘贴；修改许可须同步宿主、SDK 与本仓库三处及共享协作文档。
