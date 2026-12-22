@@ -74,8 +74,8 @@ WuGesture.Extensions/
 - 本仓库插件在宿主进程内以**完全信任**方式运行；不得执行远程下载的代码，不得联网上报数据，不得静默修改注册表/系统设置。
 - **系统状态修改必须可逆**：实现 `IDisposable`，在宿主退出、插件被禁用或重载时恢复原状（例如重新显示任务栏、还原工作区）。
 - 不要求管理员权限，除非功能必需，并在 `extension.json` / README 中声明。
-- 动作执行入口内 `try/catch`，异常只记录日志，不得抛给宿主；长耗时操作不得阻塞宿主 UI 线程。
-- 动作可能由手势、边缘操作或宿主扩展页手动执行（`invoke-extension-action`）；手动执行时 `ExtensionActionContext.TargetWindow` 为 `IntPtr.Zero`，`CursorX/CursorY` 为当前光标坐标；动作必须容忍无目标窗口、可重复调用且幂等，不得依赖手势上下文；系统状态恢复仍由 `Dispose` 负责。
+- 动作入口内可用 `try/catch` 做清理与记录，但**必须重新抛出异常**（`throw;`），由宿主 `ExtensionManager.TryExecute` 捕获、记录日志（`extension-execute-failed`）并转为失败结果（`success=false`，错误信息取 `GetBaseException().Message`）；业务失败（例如找不到目标窗口）同样以抛异常表达（可用 `InvalidOperationException`），不得用返回值静默失败；`Dispose()` 仍不得抛异常，恢复逻辑内部自行 `try/catch` 后仅 `Debug.WriteLine`；长耗时操作不得阻塞宿主 UI 线程。
+- 动作可能由手势、边缘操作或宿主扩展页手动执行（`invoke-extension-action`）；手动执行时 `ExtensionActionContext.TargetWindow` 为 `IntPtr.Zero`，`CursorX/CursorY` 为当前光标坐标；动作必须容忍无目标窗口、可重复调用且幂等，不得依赖手势上下文；系统状态恢复仍由 `Dispose` 负责。`ShowToast` 在 v1 三条入口（手势、边缘操作、扩展页手动执行）均由宿主传 `null`，字段保留给后续版本；动作不应依赖它做失败反馈或成功提示。
 - 不得对其他进程做侵入式操作（注入 DLL、安装全局钩子、驱动）；只使用 Win32 API 的窗口/工作区级操作。
 
 ## 6. 构建、测试与发布

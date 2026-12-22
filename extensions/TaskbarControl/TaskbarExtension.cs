@@ -8,11 +8,10 @@ namespace WuGesture.Extensions.TaskbarControl;
 /// <summary>
 /// 任务栏控制扩展入口：提供「隐藏任务栏」「显示任务栏」「切换任务栏」三个动作。
 /// 类名与命名空间必须与 extension.json 的 <c>entryType</c> 一致，并提供公共无参构造函数。
+/// 动作失败通过抛出异常表达，由宿主捕获并转换为失败结果（<c>success = false</c> 与错误消息）。
 /// </summary>
 public sealed class TaskbarExtension : IWuGestureExtension, IDisposable
 {
-    private const int ToastDurationMs = 3000;
-
     private readonly TaskbarController _controller;
 
     /// <summary>
@@ -72,7 +71,8 @@ public sealed class TaskbarExtension : IWuGestureExtension, IDisposable
     }
 
     /// <summary>
-    /// 单个任务栏动作：动作入口统一捕获业务失败与异常，通过宿主提示回调反馈，不向宿主抛出。
+    /// 单个任务栏动作：动作入口捕获业务失败与异常时只记录日志，随后重新抛出，
+    /// 由宿主捕获并转换为失败结果；动作本身不直接向用户反馈。
     /// </summary>
     private sealed class TaskbarAction : IExtensionAction
     {
@@ -99,6 +99,12 @@ public sealed class TaskbarExtension : IWuGestureExtension, IDisposable
 
         public string? Description { get; }
 
+        /// <summary>
+        /// 执行任务栏操作。业务失败或原生调用异常通过抛出异常表达，由宿主
+        /// （<c>ExtensionManager.TryExecute</c>）捕获后转换为失败结果；入口内仅记录日志，不吞掉异常。
+        /// </summary>
+        /// <param name="context">动作执行上下文；本动作不依赖 <see cref="ExtensionActionContext.TargetWindow"/>。</param>
+        /// <exception cref="InvalidOperationException">任务栏操作返回失败结果时抛出，消息保留原始失败原因。</exception>
         public void Execute(ExtensionActionContext context)
         {
             try
@@ -108,28 +114,14 @@ public sealed class TaskbarExtension : IWuGestureExtension, IDisposable
                 var result = _operation(_controller);
                 if (!result.Success)
                 {
-                    ReportFailure(context, result.Error ?? "任务栏操作失败");
+                    throw new InvalidOperationException(result.Error ?? "任务栏操作失败");
                 }
             }
             catch (Exception exception)
             {
-                // 动作不得把异常抛给宿主：记录调试日志并通过提示反馈用户。
+                // 记录动作 Id 与异常后重新抛出，由宿主捕获并转换为失败结果；不在此吞掉异常。
                 Debug.WriteLine($"[TaskbarControl] 动作 {Id} 执行异常：{exception}");
-                ReportFailure(context, "任务栏操作失败：" + exception.Message);
-            }
-        }
-
-        private void ReportFailure(ExtensionActionContext? context, string message)
-        {
-            Debug.WriteLine($"[TaskbarControl] 动作 {Id} 执行失败：{message}");
-            try
-            {
-                context?.ShowToast?.Invoke(message, ToastDurationMs);
-            }
-            catch (Exception exception)
-            {
-                // 宿主提示回调自身出错时同样只记录，不影响宿主流程。
-                Debug.WriteLine($"[TaskbarControl] 提示回调异常：{exception.Message}");
+                throw;
             }
         }
     }

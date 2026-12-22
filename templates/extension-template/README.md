@@ -21,7 +21,7 @@
    - `license` 声明插件许可（仅接受 MIT / BSD-2-Clause / Apache-2.0）。
 3. **重命名工程与程序集**：把 `WuGesture.Extensions.Hello.csproj` 重命名为 `WuGesture.Extensions.<PluginName>.csproj`，并把其中的 `AssemblyName` 与 `RootNamespace` 改为 `WuGesture.Extensions.<PluginName>`，同时更新 `extension.json` 的 `entryAssembly` 为 `WuGesture.Extensions.<PluginName>.dll`。
 4. **重命名代码**：把 `HelloExtension.cs` 重命名为 `MyExtension.cs`，命名空间与类名改为你的入口类型，并同步修改 `extension.json` 的 `entryType`（格式：`命名空间.类名`，类须为公共、非抽象、带公共无参构造函数）。动作 `Id` 一经发布不得改名或复用。
-5. **替换动作**：把 `hello` 示例动作替换为实际功能；动作入口内必须 `try/catch`，不得把异常抛给宿主；涉及系统状态修改时实现 `IDisposable`，在 `Dispose` 中恢复原状。
+5. **替换动作**：把 `hello` 示例动作替换为实际功能；示例动作只写一条 `Debug.WriteLine` 日志，不使用 `ShowToast`。动作入口内可 `try/catch` 做记录/清理，但**必须重新抛出异常**（`throw;`），由宿主 `ExtensionManager.TryExecute` 捕获并转为失败结果；业务失败用抛异常表达（可用 `InvalidOperationException`），不得吞异常；涉及系统状态修改时实现 `IDisposable`，在 `Dispose` 中恢复原状且 `Dispose` 不得抛异常。
 6. **写插件 README**：替换本文件为插件文档，至少包含：功能、动作列表、建议手势绑定、系统影响、恢复方法、已知限制、`minHostVersion`。
 7. **加入解决方案**：在 `WuGesture.Extensions.slnx` 的 `/extensions/` 文件夹中添加你的 `.csproj`。
 8. **构建与打包**：
@@ -39,3 +39,4 @@
 - 不要引用 `WuGesture.App` 或任何宿主内部程序集，不要复制宿主源码。
 - 复用第三方代码前必须先更新根目录 `THIRD-PARTY-NOTICES.md` 并保留原版权声明；EPL-2.0 代码一律不得引入。
 - 新建 `.cs` 文件首行保留 `// SPDX-License-Identifier: MIT`。
+- 动作失败与异常均以抛异常交给宿主表达（`catch` 记录后 `throw;`），不要用返回值静默失败；`ExtensionActionContext.ShowToast` 在 v1 三条入口均为 `null`，不要依赖它做失败反馈或成功提示。

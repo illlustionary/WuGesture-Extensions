@@ -8,7 +8,7 @@ namespace WuGesture.Extensions.Tests;
 
 /// <summary>
 /// 任务栏控制插件的单元测试：用假的 <see cref="ITaskbarNative"/> 模拟主/副任务栏窗口，
-/// 覆盖隐藏、显示、切换的幂等性与释放恢复逻辑，以及动作层的异常隔离与提示行为。
+/// 覆盖隐藏、显示、切换的幂等性与释放恢复逻辑，以及动作层的失败与异常传播行为。
 /// </summary>
 public sealed class TaskbarControllerTests
 {
@@ -240,30 +240,47 @@ public sealed class TaskbarControllerTests
     }
 
     [Fact]
-    public void HideActionWithZeroTargetWindowHidesTaskbarWithoutToast()
+    public void HideActionWithZeroTargetWindowHidesTaskbar()
     {
         var native = new FakeTaskbarNative();
         var primary = native.AddWindow(isPrimary: true);
         var secondary = native.AddWindow(isPrimary: false);
         using var extension = new TaskbarExtension(new TaskbarController(native));
         var hideAction = extension.GetActions().Single(action => action.Id == "hide");
-        var toasts = new List<string>();
         var context = new ExtensionActionContext
         {
             TargetWindow = IntPtr.Zero,
-            ShowToast = (message, _) => toasts.Add(message),
         };
 
-        hideAction.Execute(context);
+        // 成功路径正常返回、不抛异常；TargetWindow 为 0 时同样正常隐藏全部任务栏窗口。
+        var exception = Record.Exception(() => hideAction.Execute(context));
 
-        // 成功时不提示，避免打扰；TargetWindow 为 0 时同样正常隐藏全部任务栏窗口。
-        Assert.Empty(toasts);
+        Assert.Null(exception);
         Assert.Equal(new[] { primary, secondary }, native.HideCalls.ToArray());
         Assert.All(native.Windows, window => Assert.False(window.Visible));
     }
 
     [Fact]
-    public void ActionWhenEnumerationThrowsSwallowsExceptionAndShowsToast()
+    public void ShowAndToggleActionsSucceedWithoutThrowing()
+    {
+        var native = new FakeTaskbarNative();
+        var primary = native.AddWindow(isPrimary: true, visible: false);
+        using var extension = new TaskbarExtension(new TaskbarController(native));
+        var actions = extension.GetActions().ToDictionary(action => action.Id);
+        var context = new ExtensionActionContext { TargetWindow = IntPtr.Zero };
+
+        var showException = Record.Exception(() => actions["show"].Execute(context));
+        var toggleException = Record.Exception(() => actions["toggle"].Execute(context));
+
+        Assert.Null(showException);
+        Assert.Null(toggleException);
+        Assert.Equal(new[] { primary }, native.ShowCalls.ToArray());
+        Assert.Equal(new[] { primary }, native.HideCalls.ToArray());
+        Assert.False(native.Windows[0].Visible);
+    }
+
+    [Fact]
+    public void ActionWhenEnumerationThrowsPropagatesException()
     {
         var native = new FakeTaskbarNative
         {
@@ -271,56 +288,53 @@ public sealed class TaskbarControllerTests
         };
         using var extension = new TaskbarExtension(new TaskbarController(native));
         var hideAction = extension.GetActions().Single(action => action.Id == "hide");
-        var toasts = new List<(string Message, int Duration)>();
         var context = new ExtensionActionContext
         {
             TargetWindow = IntPtr.Zero,
-            ShowToast = (message, duration) => toasts.Add((message, duration)),
         };
 
-        var exception = Record.Exception(() => hideAction.Execute(context));
+        var exception = Assert.Throws<InvalidOperationException>(() => hideAction.Execute(context));
 
-        Assert.Null(exception);
-        var toast = Assert.Single(toasts);
-        Assert.Contains("枚举失败", toast.Message, StringComparison.Ordinal);
-        Assert.Equal(3000, toast.Duration);
+        Assert.Equal("枚举失败", exception.Message);
     }
 
     [Fact]
-    public void ActionWhenNoTaskbarWindowShowsToastWithoutThrowing()
+    public void ActionWhenNativeThrowsCustomExceptionPropagatesSameException()
     {
-        var native = new FakeTaskbarNative();
+        var expected = new FakeNativeException("原生调用失败");
+        var native = new FakeTaskbarNative
+        {
+            EnumerationException = expected,
+        };
         using var extension = new TaskbarExtension(new TaskbarController(native));
         var showAction = extension.GetActions().Single(action => action.Id == "show");
-        var toasts = new List<(string Message, int Duration)>();
         var context = new ExtensionActionContext
         {
             TargetWindow = IntPtr.Zero,
-            ShowToast = (message, duration) => toasts.Add((message, duration)),
         };
 
-        var exception = Record.Exception(() => showAction.Execute(context));
+        var exception = Assert.Throws<FakeNativeException>(() => showAction.Execute(context));
 
-        Assert.Null(exception);
-        var toast = Assert.Single(toasts);
-        Assert.Equal("未找到任务栏窗口", toast.Message);
-        Assert.Equal(3000, toast.Duration);
+        // 异常原样传播，由宿主捕获并转换为失败结果。
+        Assert.Same(expected, exception);
     }
 
     [Fact]
-    public void ActionWhenToastCallbackThrowsSwallowsException()
+    public void ActionWhenNoTaskbarWindowThrowsInvalidOperationExceptionWithOriginalMessage()
     {
         var native = new FakeTaskbarNative();
         using var extension = new TaskbarExtension(new TaskbarController(native));
-        var hideAction = extension.GetActions().Single(action => action.Id == "hide");
         var context = new ExtensionActionContext
         {
-            ShowToast = (_, _) => throw new InvalidOperationException("提示失败"),
+            TargetWindow = IntPtr.Zero,
         };
 
-        var exception = Record.Exception(() => hideAction.Execute(context));
+        foreach (var action in extension.GetActions())
+        {
+            var exception = Assert.Throws<InvalidOperationException>(() => action.Execute(context));
 
-        Assert.Null(exception);
+            Assert.Contains("未找到任务栏窗口", exception.Message, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -349,6 +363,26 @@ public sealed class TaskbarControllerTests
         Assert.True(typeof(IWuGestureExtension).IsAssignableFrom(typeof(TaskbarExtension)));
         Assert.True(typeof(IDisposable).IsAssignableFrom(typeof(TaskbarExtension)));
         Assert.Equal(ExpectedActionIds, extension.GetActions().Select(action => action.Id).ToArray());
+    }
+
+    /// <summary>
+    /// 用于验证原生实现抛出的自定义异常会原样传播到宿主。
+    /// </summary>
+    private sealed class FakeNativeException : Exception
+    {
+        public FakeNativeException()
+        {
+        }
+
+        public FakeNativeException(string message)
+            : base(message)
+        {
+        }
+
+        public FakeNativeException(string message, Exception innerException)
+            : base(message, innerException)
+        {
+        }
     }
 
     /// <summary>

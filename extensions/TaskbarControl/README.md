@@ -21,7 +21,7 @@
 | `show` | 显示任务栏 | 实时枚举全部任务栏窗口并调用 `ShowWindow(SW_SHOW)` 恢复显示。 | 任务栏本就可见时重复执行仍返回成功，不报错。 |
 | `toggle` | 切换任务栏 | 主任务栏可见时隐藏全部任务栏，主任务栏不可见时显示全部任务栏；主任务栏窗口不存在时按「任一任务栏窗口可见则隐藏，否则显示」判断。 | 重复执行在隐藏/显示之间交替，天然幂等。 |
 
-动作 ID 一经发布不得改名或复用。找不到任何任务栏窗口（例如 explorer 未运行）时，三个动作均返回失败并通过宿主提示（约 3 秒）告知「未找到任务栏窗口」。
+动作 ID 一经发布不得改名或复用。找不到任何任务栏窗口（例如 explorer 未运行）时，三个动作均通过抛出 `InvalidOperationException`（消息包含「未找到任务栏窗口」）表达失败，由宿主 `ExtensionManager.TryExecute` 转为失败结果并提示（手势/边缘走 `GestureActionFailed` / `EdgeActionFailed`，扩展页走 `extension-action-result`）。
 
 ## 建议手势绑定
 
@@ -35,8 +35,9 @@
 
 宿主「设置 → 扩展」页为每个动作提供「执行」按钮，走入站消息 `invoke-extension-action`（与手势/边缘操作相同的 `ExtensionRuntime.TryExecute` 链路）。手动执行时 `ExtensionActionContext.TargetWindow` 为 `IntPtr.Zero`，`CursorX/CursorY` 为当前光标坐标；本插件不读取目标窗口，`TargetWindow` 为 0 时同样正常工作。
 
-- 执行成功时不弹提示，避免打扰；业务失败或异常时经 `ShowToast` 显示失败原因（3000 毫秒）。
-- 动作内部捕获全部异常，不向宿主抛出。
+- 执行成功时静默（宿主不弹提示）；业务失败或异常时，动作抛出异常交由宿主 `ExtensionManager.TryExecute` 捕获并转为失败结果（`success=false`）：扩展页收到 `extension-action-result`（`error = 扩展动作执行失败：<base message>`）并展示失败原因，手势/边缘操作走 `GestureActionFailed` / `EdgeActionFailed` 提示链路。
+- 动作入口内 `catch` 只用 `Debug.WriteLine` 记录，随后 `throw;` 重新抛出，不吞掉异常；`Dispose` 恢复任务栏不抛异常。
+- `ExtensionActionContext.ShowToast` 在 v1 三条入口（手势、边缘操作、扩展页手动执行）均传 `null`（字段保留给后续版本），本插件不依赖它做失败反馈或成功提示。
 
 ## 安装目录
 
@@ -71,11 +72,11 @@
 - **explorer 重启后需重新执行**：任务栏窗口随 explorer 重建且默认可见，原隐藏状态随之失效；恢复 explorer 后请重新执行 `hide` 或 `toggle`。插件每次实时枚举，不会因句柄失效而报错。
 - **多显示器同时处理**：隐藏/显示会同时作用于主任务栏与所有副任务栏，不支持只隐藏某一个显示器的任务栏。
 - 若其他程序或系统将任务栏重新显示，插件不会自动再次隐藏，需再次执行 `hide` 或 `toggle`。
-- 仅在 Windows 10/11 桌面版验证；Windows Server、精简版或替换了任务栏外壳的环境可能不存在 `Shell_TrayWnd`，动作会提示「未找到任务栏窗口」。
+- 仅在 Windows 10/11 桌面版验证；Windows Server、精简版或替换了任务栏外壳的环境可能不存在 `Shell_TrayWnd`，动作会以失败结束（宿主提示「未找到任务栏窗口」）。
 
 ## 最低宿主版本
 
-`minHostVersion: 1.18.0`（契约 `apiVersion: 1`；扩展页手动执行 `invoke-extension-action` 自宿主 1.18.0 起提供）。
+`minHostVersion: 1.18.0`（契约 `apiVersion: 1`；扩展页手动执行 `invoke-extension-action` / `extension-action-result` 自宿主 1.18.0 起提供，宿主 PR-3 已落地，提交 `e86ef59`）。
 
 ## 许可
 
