@@ -18,7 +18,7 @@ WuGesture 的扩展 monorepo：**一个目录 = 一个插件**，每个插件独
 
 | 插件 ID | 名称 | 当前版本 | 最低宿主版本 | 许可 | 目录 |
 | --- | --- | --- | --- | --- | --- |
-| `wugesture.taskbar-control` | 任务栏控制 | 1.0.0 | 1.18.0 | AGPL-3.0-only | `extensions/TaskbarControl/` |
+| `wugesture.taskbar-control` | 任务栏控制 | 1.0.1 | 1.18.0 | AGPL-3.0-only | `extensions/TaskbarControl/` |
 
 各插件的功能、动作列表、系统影响与限制见对应目录的 `README.md`。
 

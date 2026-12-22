@@ -3,7 +3,7 @@
 | 项 | 值 |
 | --- | --- |
 | 插件 ID | `wugesture.taskbar-control` |
-| 版本 | `1.0.0` |
+| 版本 | `1.0.1` |
 | 最低宿主版本 | `1.18.0` |
 | 契约版本 `apiVersion` | `1` |
 | 许可 | AGPL-3.0-only |
@@ -41,7 +41,7 @@
 
 ## 安装目录
 
-**后续版本（v1.1.0 起，新 zip 结构）**：发布包 `wugesture.taskbar-control-<版本>.zip` 根目录只有一个 `wugesture.taskbar-control/` 顶层文件夹，内含 `WuGesture.Extensions.TaskbarControl.dll`、`extension.json`、`README.md`。直接把 zip 解压到扩展根目录即可，无需手动创建子目录：
+**后续版本（v1.0.1 起，新 zip 结构）**：发布包 `wugesture.taskbar-control-<版本>.zip` 根目录只有一个 `wugesture.taskbar-control/` 顶层文件夹，内含 `WuGesture.Extensions.TaskbarControl.dll`、`extension.json`、`README.md`。直接把 zip 解压到扩展根目录即可，无需手动创建子目录：
 
 - 标准安装：`%AppData%\WuGesture\extensions\`
 - 便携模式：`<程序目录>\extensions\`
