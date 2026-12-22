@@ -90,6 +90,13 @@ jobs:
         run: |
           $tag = $env:GITHUB_REF_NAME
           $tagRef = "refs/tags/$tag"
+          # actions/checkout 检出标签时可能把本地 refs/tags/<tag> 重写为指向提交的轻量标签，
+          # 这里强制从远端重新拉取标签对象本身，确保后续能读取附注标签正文。
+          $fetchOutput = @(& git fetch --force --no-tags origin "${tagRef}:${tagRef}" 2>&1)
+          if ($LASTEXITCODE -ne 0) {
+            $detail = (($fetchOutput | ForEach-Object { [string]$_ }) -join "`n").Trim()
+            throw "无法从 origin 拉取标签对象 '$tag'：$detail"
+          }
           $typeOutput = @(& git cat-file -t $tagRef 2>&1)
           $typeExitCode = $LASTEXITCODE
           $objectType = (($typeOutput | ForEach-Object { [string]$_ }) -join "`n").Trim()
