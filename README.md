@@ -18,7 +18,9 @@ WuGesture 的扩展 monorepo：**一个目录 = 一个插件**，每个插件独
 
 | 插件 ID | 名称 | 当前版本 | 最低宿主版本 | 许可 | 目录 |
 | --- | --- | --- | --- | --- | --- |
-| `wugesture.taskbar-control` | 任务栏控制 | 1.0.1 | 1.18.0 | AGPL-3.0-only | `extensions/TaskbarControl/` |
+| `wugesture.taskbar-control` | 任务栏控制 | 1.1.0 | 1.18.0 | AGPL-3.0-only | `extensions/TaskbarControl/` |
+
+> 任务栏控制 1.1.0 仅适用于 **Windows 10**，且需先在 Windows「设置 → 个性化 → 任务栏」中开启「自动隐藏任务栏」（插件只读检测，不修改系统设置）；Windows 11 默认自动隐藏任务栏已无残留白线，**无需安装本插件**，直接使用系统自带自动隐藏即可。
 
 各插件的功能、动作列表、系统影响与限制见对应目录的 `README.md`。
 
@@ -119,11 +121,11 @@ pwsh -NoProfile -File scripts/pack.ps1
 3. 校验构建输出目录**不包含** `WuGesture.Extensibility.dll`（SDK 由宿主在运行时提供，发现即报错退出并提示检查 `ProjectReference` 的 `<Private>false</Private>`）；
 4. 将 `<entryAssembly>`、`extension.json`、`README.md` 放入以 `<id>` 命名的顶层文件夹后再压缩，输出 `artifacts/<id>-<version>.zip`；**zip 根目录只有一个 `<id>/` 文件夹**（如 `wugesture.taskbar-control/`），不包含 SDK dll。
 
-例如：`artifacts/wugesture.taskbar-control-1.0.0.zip`（该已发布包为旧结构，见下文「安装插件」）。
+例如：`artifacts/wugesture.taskbar-control-1.1.0.zip`（新结构，zip 根目录自带 `wugesture.taskbar-control/` 顶层文件夹）；已发布的 `artifacts/wugesture.taskbar-control-1.0.0.zip` 为旧结构例外（见下文「安装插件」）。
 
 ## 安装插件
 
-**后续版本（新结构，zip 自带 `<id>/` 顶层文件夹）**：
+**新结构（自 v1.0.1 起，含 1.1.0；zip 自带 `<id>/` 顶层文件夹）**：
 
 1. 获取对应版本的 `<id>-<version>.zip`（如来自 GitHub Release）。
 2. 直接把 zip 解压到扩展根目录，**无需手动创建 `<id>` 子目录**：

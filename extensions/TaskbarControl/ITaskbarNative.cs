@@ -10,31 +10,40 @@ namespace WuGesture.Extensions.TaskbarControl;
 internal readonly record struct TaskbarWindow(IntPtr Handle, bool IsPrimary);
 
 /// <summary>
-/// 抽象任务栏窗口的实时枚举、可见性查询与显隐操作，便于核心逻辑脱离 Win32 做单元测试。
+/// 抽象任务栏窗口的实时枚举、系统自动隐藏状态查询、收起判定与窗口区域裁剪/恢复，
+/// 便于核心逻辑脱离 Win32 做单元测试。实现均为只读查询或窗口级区域操作，不修改系统设置或注册表。
 /// </summary>
 internal interface ITaskbarNative
 {
     /// <summary>
-    /// 实时枚举当前所有任务栏顶层窗口（主任务栏与副任务栏），包括当前被隐藏的窗口。
-    /// 实现不得缓存句柄，以便 explorer 重启后仍能工作。
+    /// 实时枚举当前所有任务栏顶层窗口（主任务栏与副任务栏），包括当前被自动隐藏收起的窗口。
+    /// 实现不得缓存句柄，以便 explorer 重启后仍能发现新窗口。
     /// </summary>
     IReadOnlyList<TaskbarWindow> FindTaskbarWindows();
 
     /// <summary>
-    /// 返回指定任务栏窗口当前是否可见。
+    /// 只读查询系统当前是否开启 Windows「自动隐藏任务栏」（<c>SHAppBarMessage(ABM_GETSTATE)</c> 含 <c>ABS_AUTOHIDE</c>）。
+    /// 不修改任何系统设置或注册表。
     /// </summary>
-    /// <param name="windowHandle">任务栏窗口句柄。</param>
-    bool IsVisible(IntPtr windowHandle);
+    bool IsAutoHideEnabled();
 
     /// <summary>
-    /// 隐藏指定任务栏窗口。
+    /// 按窗口矩形与所在显示器工作区的交集厚度判断指定任务栏窗口当前是否处于自动隐藏的「收起」状态。
     /// </summary>
     /// <param name="windowHandle">任务栏窗口句柄。</param>
-    void HideWindow(IntPtr windowHandle);
+    bool IsTaskbarCollapsed(IntPtr windowHandle);
 
     /// <summary>
-    /// 显示指定任务栏窗口。
+    /// 将指定任务栏窗口的窗口区域向内裁剪，裁掉自动隐藏收起时的残留边线/白条。
+    /// 成功后区域所有权归系统，调用方无需也不得释放区域句柄。
     /// </summary>
     /// <param name="windowHandle">任务栏窗口句柄。</param>
-    void ShowWindow(IntPtr windowHandle);
+    /// <returns>成功设置窗口区域时返回 <see langword="true"/>；窗口过小、句柄无效或系统调用失败时返回 <see langword="false"/>。</returns>
+    bool ClipTaskbar(IntPtr windowHandle);
+
+    /// <summary>
+    /// 清除指定任务栏窗口的裁剪区域，恢复完整显示。
+    /// </summary>
+    /// <param name="windowHandle">任务栏窗口句柄。</param>
+    void RestoreTaskbar(IntPtr windowHandle);
 }

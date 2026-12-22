@@ -7,6 +7,7 @@ namespace WuGesture.Extensions.TaskbarControl;
 
 /// <summary>
 /// 任务栏控制扩展入口：提供「隐藏任务栏」「显示任务栏」「切换任务栏」三个动作。
+/// 面向 Windows 10 的自动隐藏任务栏：进入隐藏模式后裁剪收起状态任务栏的残留边线，Win 键/开始菜单展开时自动恢复。
 /// 类名与命名空间必须与 extension.json 的 <c>entryType</c> 一致，并提供公共无参构造函数。
 /// 动作失败通过抛出异常表达，由宿主捕获并转换为失败结果（<c>success = false</c> 与错误消息）。
 /// </summary>
@@ -43,26 +44,26 @@ public sealed class TaskbarExtension : IWuGestureExtension, IDisposable
             new TaskbarAction(
                 "hide",
                 "隐藏任务栏",
-                "完全隐藏主任务栏与所有副任务栏，直到执行显示动作或宿主退出。",
+                "进入任务栏隐藏模式：仅 Windows 10 且已在系统设置开启任务栏自动隐藏时可用；隐藏期间裁剪收起状态的自动隐藏任务栏残留边线，按 Win 键或打开开始菜单时自动完整显示。",
                 _controller,
                 static controller => controller.Hide()),
             new TaskbarAction(
                 "show",
                 "显示任务栏",
-                "显示主任务栏与所有副任务栏；任务栏本就可见时重复执行同样成功。",
+                "退出任务栏隐藏模式并停止监视，清除全部任务栏窗口的裁剪区域恢复完整显示；未处于隐藏模式时重复执行同样成功。",
                 _controller,
                 static controller => controller.Show()),
             new TaskbarAction(
                 "toggle",
                 "切换任务栏",
-                "按主任务栏当前可见性隐藏或显示任务栏；主任务栏不存在时按任一任务栏窗口的可见性判断。",
+                "处于任务栏隐藏模式时显示任务栏，否则进入隐藏模式（需 Windows 10 且已开启系统任务栏自动隐藏）。",
                 _controller,
                 static controller => controller.Toggle()),
         ];
     }
 
     /// <summary>
-    /// 恢复由本扩展隐藏的任务栏。宿主在禁用、重载或退出时调用；可重复调用且不抛异常。
+    /// 停止任务栏隐藏模式监视并恢复由本扩展裁剪的任务栏。宿主在禁用、重载或退出时调用；可重复调用且不抛异常。
     /// </summary>
     public void Dispose()
     {
@@ -110,7 +111,7 @@ public sealed class TaskbarExtension : IWuGestureExtension, IDisposable
             try
             {
                 // 动作可能由手势、边缘操作或宿主扩展页手动执行；手动执行时 TargetWindow 为 IntPtr.Zero，
-                // 本扩展不依赖手势上下文，始终操作全部任务栏窗口。
+                // 本扩展不依赖手势上下文，始终进入/退出隐藏模式或切换。
                 var result = _operation(_controller);
                 if (!result.Success)
                 {
