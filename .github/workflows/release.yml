@@ -21,15 +21,18 @@ jobs:
     steps:
       - name: Check out release tag
         uses: actions/checkout@v4
+        with:
+          # 完整历史与标签对象，确保能读取附注标签正文。
+          fetch-depth: 0
 
       - name: Set up .NET
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
 
-      # The plugin repo references the host SDK project (AGPL-3.0-only) instead of a NuGet package.
-      # Check out the WuGesture host at the pinned tag v1.18.0 (available after that release is published)
-      # so Directory.Build.props resolves WuGestureSdkProject to deps/WuGesture/src/WuGesture.Extensibility/WuGesture.Extensibility.csproj.
+      # 插件仓库通过 ProjectReference 引用宿主 SDK 工程（AGPL-3.0-only），不使用 NuGet 包。
+      # 把 WuGesture 宿主固定检出到 tag v1.18.0（该发行发布后可用），
+      # 使 Directory.Build.props 把 WuGestureSdkProject 解析为 deps/WuGesture/src/WuGesture.Extensibility/WuGesture.Extensibility.csproj。
       - name: Check out WuGesture host (SDK)
         uses: actions/checkout@v4
         with:
@@ -38,15 +41,15 @@ jobs:
           path: deps/WuGesture
           fetch-depth: 1
 
-      # Tags look like <short-name>-v<semver>, for example taskbar-control-v1.0.0.
-      # Keep the short-name -> plugin directory map in sync with the plugin table in README.md.
+      # 标签形如 <短名>-v<semver>，例如 taskbar-control-v1.0.0。
+      # 短名到插件目录的映射需与 README.md 的插件表保持同步。
       - name: Resolve plugin from tag
         id: plugin
         shell: pwsh
         run: |
           $tag = $env:GITHUB_REF_NAME
           if ($tag -notmatch '^(?<short>[a-z0-9]+(?:-[a-z0-9]+)*)-v(?<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$') {
-            throw "Unsupported release tag '$tag'. Expected <short-name>-v<semver>, for example taskbar-control-v1.0.0."
+            throw "不支持的发行标签 '$tag'。应为 <短名>-v<semver>，例如 taskbar-control-v1.0.0。"
           }
           $shortName = $Matches['short']
           $version = $Matches['version']
@@ -55,37 +58,80 @@ jobs:
             'taskbar-control' = 'TaskbarControl'
           }
           if (-not $pluginMap.ContainsKey($shortName)) {
-            throw "Unknown plugin short name '$shortName'. Add it to the plugin map in .github/workflows/release.yml."
+            throw "未知的插件短名 '$shortName'。请先在 .github/workflows/release.yml 的插件映射中添加。"
           }
           $plugin = $pluginMap[$shortName]
 
-          # The tag version must match extension.json so the release asset name is predictable.
+          # 标签版本必须等于 extension.json 的 version，确保发行资产名可预测。
           $manifestPath = Join-Path 'extensions' (Join-Path $plugin 'extension.json')
           if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
-            throw "Manifest not found: $manifestPath"
+            throw "未找到清单文件：$manifestPath"
           }
           $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
           $manifestId = [string]$manifest.id
           $manifestVersion = [string]$manifest.version
           if ([string]::IsNullOrWhiteSpace($manifestId) -or [string]::IsNullOrWhiteSpace($manifestVersion)) {
-            throw "Manifest $manifestPath must define id and version."
+            throw "清单 $manifestPath 必须定义 id 与 version。"
           }
           if ($manifestVersion -ne $version) {
-            throw "Tag version '$version' does not match extension.json version '$manifestVersion' for $plugin."
+            throw "标签版本 '$version' 与插件 $plugin 的 extension.json 版本 '$manifestVersion' 不一致。"
           }
 
           "short-name=$shortName" >> $env:GITHUB_OUTPUT
           "plugin=$plugin" >> $env:GITHUB_OUTPUT
           "id=$manifestId" >> $env:GITHUB_OUTPUT
           "version=$version" >> $env:GITHUB_OUTPUT
-          Write-Host "Resolved plugin '$plugin' (id=$manifestId, version=$version)."
+          Write-Host "已解析插件 '$plugin'（id=$manifestId，version=$version）。"
 
-      # Tags do not trigger ci.yml, so run the build and test gates here before publishing.
+      # 发行更新说明取自附注标签正文，提取到 artifacts/release/RELEASE_NOTES.md（artifacts/ 不入库）。
+      - name: Extract release notes from tag
+        id: notes
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $tagRef = "refs/tags/$tag"
+          $typeOutput = @(& git cat-file -t $tagRef 2>&1)
+          $typeExitCode = $LASTEXITCODE
+          $objectType = (($typeOutput | ForEach-Object { [string]$_ }) -join "`n").Trim()
+          if ($typeExitCode -ne 0) {
+            throw "无法读取标签 '$tag'（git cat-file 退出码 $typeExitCode）：$objectType"
+          }
+          if ($objectType -ne 'tag') {
+            throw "标签 '$tag' 不是附注标签，无法携带发行说明。请使用 scripts/tag-release.ps1 创建附注标签。"
+          }
+
+          $bodyOutput = @(& git for-each-ref $tagRef '--format=%(contents)' 2>&1)
+          $bodyExitCode = $LASTEXITCODE
+          $body = (($bodyOutput | ForEach-Object { [string]$_ }) -join "`n").Trim()
+          if ($bodyExitCode -ne 0) {
+            throw "无法读取标签 '$tag' 的正文（git for-each-ref 退出码 $bodyExitCode）：$body"
+          }
+          if ([string]::IsNullOrWhiteSpace($body)) {
+            throw "标签 '$tag' 的发行说明正文为空。请用 scripts/tag-release.ps1 创建带有完整说明的附注标签。"
+          }
+
+          $draftMarkers = @('<!--', '（发布前删除）', '草稿：', '请勿直接提交或发布')
+          $foundMarkers = @($draftMarkers | Where-Object { $body.Contains($_) })
+          if ($foundMarkers.Count -gt 0) {
+            throw "标签 '$tag' 的发行说明仍包含草稿标记（$($foundMarkers -join '、')）。请先在本地完成改写并重建标签。"
+          }
+
+          $notesDirectory = Join-Path 'artifacts' 'release'
+          New-Item -ItemType Directory -Force -Path $notesDirectory | Out-Null
+          $notesFile = Join-Path $notesDirectory 'RELEASE_NOTES.md'
+          Set-Content -LiteralPath $notesFile -Value $body -Encoding utf8
+          Write-Host "已提取发行说明：$notesFile（$($body.Length) 字符）"
+          "notes-file=$notesFile" >> $env:GITHUB_OUTPUT
+
+      # 标签不会触发 ci.yml，因此在这里先跑构建、测试与格式门禁，全部通过后才发布。
       - name: Build
         run: dotnet build WuGesture.Extensions.slnx --nologo -warnaserror
 
       - name: Test
         run: dotnet test WuGesture.Extensions.slnx --no-build --nologo
+
+      - name: Check formatting
+        run: dotnet format WuGesture.Extensions.slnx --verify-no-changes --verbosity minimal
 
       - name: Pack plugin
         id: pack
@@ -97,14 +143,14 @@ jobs:
         run: |
           & ./scripts/pack.ps1 -Plugin $env:PLUGIN -Configuration Release
           if ($LASTEXITCODE -ne 0) {
-            throw "scripts/pack.ps1 failed with exit code $LASTEXITCODE."
+            throw "scripts/pack.ps1 执行失败，退出码 $LASTEXITCODE。"
           }
           $expected = "artifacts/$($env:EXTENSION_ID)-$($env:VERSION).zip"
           if (-not (Test-Path -LiteralPath $expected -PathType Leaf)) {
-            throw "Expected release asset was not produced: $expected"
+            throw "未生成预期的发行资产：$expected"
           }
           "zip-path=$expected" >> $env:GITHUB_OUTPUT
-          Write-Host "Release asset: $expected"
+          Write-Host "发行资产：$expected"
 
       - name: Create GitHub release
         shell: pwsh
@@ -112,22 +158,25 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
           ZIP_PATH: ${{ steps.pack.outputs.zip-path }}
-          EXTENSION_ID: ${{ steps.plugin.outputs.id }}
+          NOTES_FILE: ${{ steps.notes.outputs.notes-file }}
           SHORT_NAME: ${{ steps.plugin.outputs.short-name }}
           VERSION: ${{ steps.plugin.outputs.version }}
         run: |
-          # Re-runs are idempotent: upload to an existing release instead of failing.
+          # 重跑保持幂等：向已有 Release 覆盖上传资产，并同步刷新发行说明。
           gh release view $env:TAG 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $env:TAG $env:ZIP_PATH --clobber
             if ($LASTEXITCODE -ne 0) {
-              throw "gh release upload failed with exit code $LASTEXITCODE."
+              throw "gh release upload 执行失败，退出码 $LASTEXITCODE。"
+            }
+            gh release edit $env:TAG --notes-file $env:NOTES_FILE
+            if ($LASTEXITCODE -ne 0) {
+              throw "gh release edit 执行失败，退出码 $LASTEXITCODE。"
             }
           } else {
             $title = "$($env:SHORT_NAME) v$($env:VERSION)"
-            $notes = "WuGesture extension $($env:EXTENSION_ID) v$($env:VERSION). Install: extract the attached zip into %AppData%\WuGesture\extensions\$($env:EXTENSION_ID)\ (portable mode: <app directory>\extensions\$($env:EXTENSION_ID)\). The installation folder name must equal the extension id."
-            gh release create $env:TAG $env:ZIP_PATH --title $title --notes $notes
+            gh release create $env:TAG $env:ZIP_PATH --title $title --notes-file $env:NOTES_FILE
             if ($LASTEXITCODE -ne 0) {
-              throw "gh release create failed with exit code $LASTEXITCODE."
+              throw "gh release create 执行失败，退出码 $LASTEXITCODE。"
             }
           }

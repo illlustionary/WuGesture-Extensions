@@ -33,12 +33,16 @@
 
    本地构建前需保证并排宿主仓库存在；CI 会自动检出宿主 SDK（需宿主 `v1.18.0` 正式发行后可用）。
 
-   ```powershell
+   ```pwsh
    dotnet build WuGesture.Extensions.slnx -warnaserror
-   ./scripts/pack.ps1 -Plugin <PluginName>
+   pwsh -NoProfile -File scripts/pack.ps1 -Plugin <PluginName>
    ```
 
-   产物为 `artifacts/<id>-<version>.zip`。安装时解压到 `%AppData%\WuGesture\extensions\<id>\`（便携模式 `<程序目录>\extensions\<id>\`），**安装目录名必须等于扩展 ID**。
+   仓库脚本需在 PowerShell 7（`pwsh`）下运行（脚本带 `#Requires -Version 7.0`，输出中文），不要使用 Windows PowerShell 5.1。
+
+   产物为 `artifacts/<id>-<version>.zip`，根目录只有一个 `<id>/` 顶层文件夹，内含插件 dll、`extension.json` 与 `README.md`（不含 SDK dll）。安装时直接把 zip 解压到 `%AppData%\WuGesture\extensions\`（便携模式 `<程序目录>\extensions\`）即可得到 `extensions\<id>\`，**无需手动创建子目录**；**安装目录名必须等于扩展 ID**。早期 v1.0.0 的旧结构 zip（根目录直接是文件）才需要手动解压到 `...\extensions\<id>\`。
+
+   发版前须先写 `release-notes/<标签>.md`（用 `pwsh -NoProfile -File scripts/draft-release-notes.ps1 -Plugin <PluginName> -NextVersion <版本>` 生成草稿并改写），把最终正文完整交用户审核，经用户明确确认后再运行 `pwsh -NoProfile -File scripts/tag-release.ps1 -Plugin <PluginName> -Version <版本>` 打标签推送；不得自行发行。详见 `docs/扩展开发指南.md` §10.4。
 
 ## 注意
 

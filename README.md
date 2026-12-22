@@ -39,11 +39,16 @@ WuGesture.Extensions/
 │  └─ extension-template/      # 最小可复制插件模板（不参与 slnx 构建）
 ├─ tests/
 │  └─ WuGesture.Extensions.Tests/
+├─ docs/
+│  └─ 扩展开发指南.md          # 面向开发者与 AI 代理的设计指南（含打包与发版流程）
 ├─ scripts/
-│  └─ pack.ps1                 # 构建并打包单个/全部插件
+│  ├─ pack.ps1                 # 构建并打包单个/全部插件（zip 自带 <id>/ 顶层文件夹）
+│  ├─ draft-release-notes.ps1  # 生成中文发行说明草稿到 release-notes/<标签>.md
+│  └─ tag-release.ps1          # 校验说明文件后创建附注标签并推送，触发 release.yml
+├─ release-notes/              # 本地发行说明草稿与留档（.gitignore 忽略，不入库）
 ├─ .github/workflows/
-│  ├─ ci.yml                   # push / PR：检出宿主 SDK、构建、测试、格式检查
-│  └─ release.yml              # 标签 *-v*：检出宿主 SDK、打包并发布 GitHub Release
+│  ├─ ci.yml                   # push / PR：检出宿主 SDK、构建、测试、格式检查（shell: pwsh）
+│  └─ release.yml              # 标签 *-v*：检出宿主 SDK、从标签提取发行说明、构建测试格式检查、打包并发布 GitHub Release
 ├─ deps/WuGesture/             # CI 检出的宿主仓库（SDK 工程来源；仅 workflow 创建，不入库）
 └─ artifacts/                  # 打包输出（不入库）
 ```
@@ -51,7 +56,7 @@ WuGesture.Extensions/
 ## 环境要求
 
 - .NET SDK 10.0.x（Windows）
-- PowerShell（Windows PowerShell 5.1 或 PowerShell 7 均可运行打包脚本）
+- PowerShell 7（`pwsh`）：仓库脚本（`scripts/pack.ps1`、`draft-release-notes.ps1`、`tag-release.ps1`）带 `#Requires -Version 7.0`，统一在 PowerShell 7 下以 `pwsh -NoProfile -File scripts/<脚本>.ps1` 运行；不要再使用 Windows PowerShell 5.1（`powershell.exe`），避免 UTF-8 中文乱码。CI 的 `ci.yml`/`release.yml` 步骤使用 `shell: pwsh`。
 - 本地构建需要宿主仓库 `WuGesture` 与并排存在（如 `D:\Workspace\WuGesture`），用于解析 SDK 工程（见下文「SDK 引用与获取」）
 
 每个工程自行声明 `TargetFramework` 为 `net10.0-windows`（测试工程同样如此）。`Directory.Build.props` 只提供公共属性：`Nullable=enable`、`ImplicitUsings=enable`、`TreatWarningsAsErrors=true`、`AnalysisLevel=latest-recommended`、`EnableNETAnalyzers=true`、`Deterministic=true`、`PackageLicenseExpression=AGPL-3.0-only`，以及仅在 `CI=true` 时开启的 `ContinuousIntegrationBuild`；并通过 `WuGestureSdkProject` 条件属性解析宿主 SDK 工程路径。`Directory.Packages.props` 启用中央包版本管理（`ManagePackageVersionsCentrally=true`），仅固定 4 个测试包版本（`Microsoft.NET.Test.Sdk` 18.13.0、`xunit` 2.9.3、`xunit.runner.visualstudio` 4.0.2、`coverlet.collector` 10.1.1），工程里的 `PackageReference` 不写 `Version`；SDK 不再是 NuGet 包。
@@ -89,7 +94,7 @@ SDK/契约升级时，同步更新两个 workflow 中固定的宿主 `ref`，并
 
 本地构建前需保证并排宿主仓库存在（`..\WuGesture`，或已检出宿主到 `deps/WuGesture`）；CI 由 workflow 自动检出宿主 SDK（`deps/WuGesture`）。
 
-```powershell
+```pwsh
 dotnet build WuGesture.Extensions.slnx -warnaserror
 dotnet test WuGesture.Extensions.slnx --no-build
 dotnet format WuGesture.Extensions.slnx --verify-no-changes
@@ -99,31 +104,35 @@ dotnet format WuGesture.Extensions.slnx --verify-no-changes
 
 ## 打包
 
-```powershell
+```pwsh
 # 打包指定插件（参数为插件目录名，PascalCase）
-./scripts/pack.ps1 -Plugin TaskbarControl -Configuration Release
+pwsh -NoProfile -File scripts/pack.ps1 -Plugin TaskbarControl -Configuration Release
 
 # 不带 -Plugin 时遍历 extensions/ 下全部插件
-./scripts/pack.ps1
+pwsh -NoProfile -File scripts/pack.ps1
 ```
 
-脚本行为：
+脚本在 PowerShell 7 下运行并输出中文，行为：
 
 1. 读取插件目录的 `extension.json`（`id`、`version`、`entryAssembly`）；
 2. 以 `Release` 构建该插件工程（依赖宿主 SDK 工程可被 `WuGestureSdkProject` 解析）；
 3. 校验构建输出目录**不包含** `WuGesture.Extensibility.dll`（SDK 由宿主在运行时提供，发现即报错退出并提示检查 `ProjectReference` 的 `<Private>false</Private>`）；
-4. 将 `<entryAssembly>`、`extension.json`、`README.md` 直接压缩到 zip 根目录（不套目录），输出 `artifacts/<id>-<version>.zip`。
+4. 将 `<entryAssembly>`、`extension.json`、`README.md` 放入以 `<id>` 命名的顶层文件夹后再压缩，输出 `artifacts/<id>-<version>.zip`；**zip 根目录只有一个 `<id>/` 文件夹**（如 `wugesture.taskbar-control/`），不包含 SDK dll。
 
-例如：`artifacts/wugesture.taskbar-control-1.0.0.zip`。
+例如：`artifacts/wugesture.taskbar-control-1.0.0.zip`（该已发布包为旧结构，见下文「安装插件」）。
 
 ## 安装插件
 
-1. 获取对应版本的 `<id>-<version>.zip`（如来自 GitHub Release）并解压。
-2. 把解压出的文件放到扩展目录下的 `<id>` 子目录，**安装目录名必须等于扩展 ID**（即 `extension.json` 的 `id`）：
-   - 标准模式：`%AppData%\WuGesture\extensions\wugesture.taskbar-control\`
-   - 便携模式：`<程序目录>\extensions\wugesture.taskbar-control\`
-3. 目录内应直接包含 `extension.json`、插件 dll 与 `README.md`，不要再套一层子目录，也不要包含 `WuGesture.Extensibility.dll`。
+**后续版本（新结构，zip 自带 `<id>/` 顶层文件夹）**：
+
+1. 获取对应版本的 `<id>-<version>.zip`（如来自 GitHub Release）。
+2. 直接把 zip 解压到扩展根目录，**无需手动创建 `<id>` 子目录**：
+   - 标准模式：`%AppData%\WuGesture\extensions\`
+   - 便携模式：`<程序目录>\extensions\`
+3. 解压后得到 `extensions\<id>\` 目录（**目录名必须等于扩展 ID**，即 `extension.json` 的 `id`），目录内直接包含 `extension.json`、插件 dll 与 `README.md`，不要再套一层子目录，也不要包含 `WuGesture.Extensibility.dll`。
 4. 重启宿主，或在设置 →「扩展」页点击重载。
+
+**已发布的 v1.0.0（旧结构例外）**：`wugesture.taskbar-control-1.0.0.zip` 根目录直接是 dll、`extension.json`、`README.md` 三个文件，需要手动解压到 `%AppData%\WuGesture\extensions\wugesture.taskbar-control\`（便携模式 `<程序目录>\extensions\wugesture.taskbar-control\`），详见 `extensions/TaskbarControl/README.md`。
 
 > 扩展以完全信任方式在宿主进程内运行，仅安装可信来源的插件。
 
@@ -133,14 +142,45 @@ dotnet format WuGesture.Extensions.slnx --verify-no-changes
 
 ## 发布
 
-- 标签命名：`<短名>-v<semver>`，例如 `taskbar-control-v1.0.0`；短名到插件目录名的映射维护在 `.github/workflows/release.yml`。
-- 推送标签后，`release.yml` 先检出宿主 SDK（`Check out WuGesture host (SDK)`，宿主 `v1.18.0` 到 `deps/WuGesture`），解析标签并校验 `extension.json` 版本与标签一致，执行构建与测试，调用 `scripts/pack.ps1` 打包，再创建 GitHub Release 上传 `artifacts/<id>-<version>.zip`。
-- 标签不触发 `ci.yml`，因此构建/测试门禁在 `release.yml` 内单独执行；该流程同样需宿主 `v1.18.0` 正式发行后才可用。
+### 发版流程（仿宿主）
+
+发行说明取自 Git 附注标签的标签正文，不进入提交历史；草稿与留档保留在本地 `release-notes/`（`.gitignore` 忽略，不入库，不要 `git add -f`）。
+
+1. 更新插件 `extension.json` 的 `version`（语义化版本，不带 `v` 前缀），并确认本地门禁全绿。
+2. 生成草稿（要求 `extension.json` 的 `version` 已更新且大于该插件上一个发行标签的版本）：
+
+   ```pwsh
+   pwsh -NoProfile -File scripts/draft-release-notes.ps1 -Plugin TaskbarControl -NextVersion 1.1.0
+   ```
+
+   生成中文草稿 `release-notes/taskbar-control-v1.1.0.md`（文件名即标签名）。草稿按 Conventional Commit 前缀粗略分组并附差异摘要，仅供改写。
+3. 人工改写为面向用户的说明，删除草稿 HTML 注释与「参考」区，不得残留草稿标记。
+4. **必须把最终正文完整展示给用户审查，经用户明确确认后才能打标签推送；未经确认不得创建或推送发行标签、不得自行发行。**
+5. 用户确认后（先确认本地门禁全绿）执行：
+
+   ```pwsh
+   pwsh -NoProfile -File scripts/tag-release.ps1 -Plugin TaskbarControl -Version 1.1.0
+   ```
+
+   脚本校验说明文件存在且非空、不含草稿标记、`extension.json` 版本与标签一致、本地与远端均无同名标签，并提示未推送的提交；用 `git tag -a --cleanup=verbatim -F <说明文件>` 创建附注标签并推送（`-SkipPush` 只创建本地标签，稍后手动推送）。草稿文件不会被修改或删除，继续保留在本地 `release-notes/`。
+
+### 标签与 Release workflow
+
+- 标签命名：`<短名>-v<semver>`，例如 `taskbar-control-v1.0.0`；短名到插件目录名的映射维护在 `.github/workflows/release.yml` 的 `$pluginMap`。
+- 推送标签后，`release.yml`（步骤 shell 均为 `pwsh`）：
+  1. 检出标签、安装 .NET `10.0.x`、检出宿主 SDK（`Check out WuGesture host (SDK)`，宿主 `v1.18.0` 到 `deps/WuGesture`）；
+  2. 解析标签并校验 `extension.json` 版本与标签一致；
+  3. 从附注标签正文提取发行说明生成 `artifacts/release/RELEASE_NOTES.md`（校验标签为附注标签、正文非空且无草稿标记）；
+  4. 执行构建、测试、格式检查（`Check formatting`，`dotnet format --verify-no-changes`）；
+  5. 调用 `scripts/pack.ps1` 打包（zip 自带 `<id>/` 顶层文件夹）；
+  6. 用 `gh release create/edit --notes-file RELEASE_NOTES.md` 创建或更新 GitHub Release（中文说明），上传 `artifacts/<id>-<version>.zip`。
+- 标签不触发 `ci.yml`，因此构建/测试/格式门禁在 `release.yml` 内单独执行；该流程同样需宿主 `v1.18.0` 正式发行后才可用。
+- 首个已发布版本 v1.0.0 的说明已补写为本地留档 `release-notes/taskbar-control-v1.0.0.md`（不入库；其 zip 为旧结构，根目录直接是文件）。
 - 动作 ID 一经发布不得改名或复用；破坏性变更升 major。
 
 ## 相关文档
 
 - `AGENTS.md`：仓库约束（目录与命名、许可、SDK 引用方式、行为与安全、构建与发布）。
-- `docs/扩展开发指南.md`：面向开发者与 AI 代理的插件开发设计指南（契约、清单校验、动作规范、测试、打包与发布）。
+- `docs/扩展开发指南.md`：面向开发者与 AI 代理的插件开发设计指南（契约、清单校验、动作规范、测试、打包与发布；发版流程详见 §10.4）。
 - `THIRD-PARTY-NOTICES.md`：参考项目与致谢。
 - `templates/extension-template/README.md`：新插件模板的使用步骤。

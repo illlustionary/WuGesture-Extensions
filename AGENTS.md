@@ -53,8 +53,14 @@ WuGesture.Extensions/
 ├─ shared/                     # 跨插件共享源码（如有）
 ├─ templates/extension-template/
 ├─ tests/WuGesture.Extensions.Tests/
-├─ scripts/pack.ps1
+├─ docs/扩展开发指南.md         # 扩展开发设计指南（含打包与发版流程）
+├─ scripts/
+│  ├─ pack.ps1                 # 构建并打包插件为 artifacts/<id>-<version>.zip（自带 <id>/ 顶层文件夹）
+│  ├─ draft-release-notes.ps1  # 生成中文发行说明草稿到 release-notes/<标签>.md
+│  └─ tag-release.ps1          # 校验说明文件后创建附注标签并推送
+├─ release-notes/              # 本地发行说明草稿与留档（.gitignore 忽略，不入库）
 ├─ .github/workflows/ci.yml、release.yml
+├─ artifacts/                  # 打包输出（不入库）
 └─ deps/WuGesture/             # CI 检出的宿主仓库（仅 workflow 使用，不入库）
 ```
 
@@ -100,15 +106,26 @@ WuGesture.Extensions/
 
 - 构建：`dotnet build WuGesture.Extensions.slnx -warnaserror`；测试：`dotnet test`；格式：`dotnet format --verify-no-changes`。
 - 本地构建需并排存在宿主仓库 `..\WuGesture`（或已检出宿主到 `deps/WuGesture`）以解析 SDK 工程；CI 在插件代码 checkout 与 `setup-dotnet` 之后、`dotnet build` 之前先执行 `Check out WuGesture host (SDK)`，把宿主仓库 `illlustionary/WuGesture` 固定 tag `v1.18.0` 检出到 `deps/WuGesture`（该 tag 需宿主 `v1.18.0` 正式发行后可用）。
-- CI 按插件路径过滤；标签命名 `<短名>-v<semver>`（如 `taskbar-control-v1.0.0`）；Release 资产 `<id>-<version>.zip`，内容为插件入口程序集 dll + `extension.json` + README，不含 `WuGesture.Extensibility.dll`。
+- **脚本运行环境（PowerShell 7）**：仓库脚本（`scripts/*.ps1`）带 `#Requires -Version 7.0`，输出中文；统一在 PowerShell 7 下以 `pwsh -NoProfile -File scripts/<脚本>.ps1` 运行，不要再用 Windows PowerShell 5.1（`powershell.exe`），避免 UTF-8 中文乱码。CI 的 `ci.yml`/`release.yml` 步骤同样使用 `shell: pwsh`。
+- CI 按插件路径过滤；标签命名 `<短名>-v<semver>`（如 `taskbar-control-v1.0.0`）；Release 资产 `<id>-<version>.zip`。
+- **发行 zip 结构（新结构，自下一次发版起）**：`artifacts/<id>-<version>.zip` 根目录只有一个 `<id>/` 顶层文件夹（如 `wugesture.taskbar-control/`），内含插件入口程序集 dll、`extension.json`、`README.md`，不含 `WuGesture.Extensibility.dll`（也不含任何 SDK dll）。用户**解压到 `%AppData%\WuGesture\extensions\`（便携模式 `<程序目录>\extensions\`）即可**，无需手动创建子目录。**例外**：已发布的 v1.0.0 zip 仍是旧结构（根目录直接是 dll、`extension.json`、`README.md` 三个文件，需手动解压到 `...\extensions\wugesture.taskbar-control\`）；文档中必须区分「v1.0.0 旧结构」与「后续版本新结构」。
+- **发版流程（仿宿主）**：
+  1. 更新 `extension.json` 的 `version`（语义化版本，不带 `v` 前缀），并确认本地门禁全绿：`dotnet build WuGesture.Extensions.slnx -warnaserror`、`dotnet test`、`dotnet format --verify-no-changes`、`pwsh -NoProfile -File scripts/pack.ps1 -Plugin <目录名> -Configuration Release`。
+  2. 写发行说明草稿：`pwsh -NoProfile -File scripts/draft-release-notes.ps1 -Plugin TaskbarControl -NextVersion 1.1.0`，生成本地草稿 `release-notes/<标签>.md`（标签形如 `taskbar-control-v1.1.0`；要求 `extension.json` 的 `version` 已更新为 `1.1.0`，且大于该插件上一个发行标签的版本）。
+  3. 人工改写为面向用户的说明，删除草稿 HTML 注释与「参考」区（不得残留草稿标记）。
+  4. **必须把最终正文完整展示给用户审查，经用户明确确认后才能打标签推送；未经确认不得创建或推送发行标签、不得自行发行。**
+  5. 确认后运行 `pwsh -NoProfile -File scripts/tag-release.ps1 -Plugin TaskbarControl -Version 1.1.0`（可选 `-SkipPush` 只创建本地标签）。脚本校验说明文件存在且非空、不含草稿标记、`extension.json` 的 `version` 与标签一致、本地与远端均无同名标签、提示未推送提交；用 `git tag -a --cleanup=verbatim -F <说明文件>` 创建附注标签并推送。**执行前本地门禁须全绿。**
+  6. 推送标签触发 `release.yml`：从附注标签正文提取发行说明到 `RELEASE_NOTES.md`（校验非空且无草稿标记），执行构建、测试、格式检查（`Check formatting`）、打包，并用 `gh release create/edit --notes-file` 创建或更新 GitHub Release（中文说明）。
+- **`release-notes/` 本地忽略**：`release-notes/` 被 `.gitignore` 忽略，草稿与留档只保留在本地，不要 `git add -f` 强制提交。首个已发布版本 v1.0.0 的说明已补写为本地留档 `release-notes/taskbar-control-v1.0.0.md`（不入库；其 zip 为旧结构）。
 - 许可元数据：根 `LICENSE` 为 AGPL-3.0 全文；`Directory.Build.props` 的 `PackageLicenseExpression` 为 `AGPL-3.0-only`；`extension.json` 的 `license` 为 `AGPL-3.0-only`。
-- 发版前本地门禁全绿；不得跳过警告或测试。
+- 发版前本地门禁全绿；不得跳过警告或测试；不得绕过用户审核自行打标签或发行。
 
 ## 7. 文档
 
 - 每个插件一份 `README.md`：功能、动作列表、建议手势绑定、系统影响、恢复方法、已知限制、`minHostVersion`。
 - 根 `README.md` 维护插件表：ID、名称、当前版本、`minHostVersion`、许可。
-- 用户可见文案使用中文；代码注释与提交信息遵循宿主仓库风格。
+- **默认中文**：面向用户的文案、发行说明、提交信息、脚本输出默认使用中文；代码注释遵循宿主仓库风格。
+- 文档中的命令示例统一写 PowerShell 7 形式：`pwsh -NoProfile -File scripts/<脚本>.ps1`（CI 中使用 `shell: pwsh`，可例外按 CI 语法书写）。
 
 ## 8. 代理协作规则
 
@@ -118,6 +135,7 @@ WuGesture.Extensions/
 4. 不修改宿主仓库（`D:\Workspace\WuGesture`），除非用户另行授权。
 5. 复用第三方代码前必须先更新 `THIRD-PARTY-NOTICES.md`。
 6. **跨仓库协作文档长期维护**：修改任何影响扩展系统的代码或文档后，必须同步更新跨仓库协作文档 `D:\Workspace\WuGesture-Shared\扩展系统协作.md`（契约摘要、已确认约定、待确认问题、变更记录；只追加结论、不改写他人记录、不在共享目录放代码/脚本/dll）。功能收尾时再落回宿主设计文档与本仓库文档；不要只在对话里口头说明。**精简规则**：已完成且双方都已在协作文档中确认的条目，可按文件头「精简规则」协商清理——一方在原条目旁标注「提议清理（发起方/日期）」并给出拟保留的一句摘要，另一方明确同意后，方可删除详细内容、仅保留一行结论摘要；未经对方确认不得删除他人记录，未关闭或单方完成的事项不清理。
+7. **发版纪律**：发版必须走「写 `release-notes/<标签>.md` 草稿 → 人工改写 → 最终正文完整交用户审核 → 用户明确确认 → `tag-release.ps1` 打标签推送」流程；执行前本地门禁全绿。不得自行发行，不得未经用户确认创建或推送发行标签，不得跳过用户审核；`release-notes/` 为本地忽略目录，不得 `git add -f`。
 
 ## 9. 参考项目与致谢
 

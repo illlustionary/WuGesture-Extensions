@@ -5,6 +5,9 @@ obj/
 # 打包输出
 artifacts/
 
+# 发行说明草稿与留档（本地保留，不入库）
+release-notes/
+
 # CI 检出的宿主仓库（deps/WuGesture），仅 workflow 使用，不入库
 deps/
 

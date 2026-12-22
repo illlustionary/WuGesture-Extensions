@@ -41,7 +41,14 @@
 
 ## 安装目录
 
-将发布包 `wugesture.taskbar-control-1.0.0.zip` 解压到下列目录（zip 根目录直接包含 `WuGesture.Extensions.TaskbarControl.dll`、`extension.json`、`README.md` 三个文件）：
+**后续版本（v1.1.0 起，新 zip 结构）**：发布包 `wugesture.taskbar-control-<版本>.zip` 根目录只有一个 `wugesture.taskbar-control/` 顶层文件夹，内含 `WuGesture.Extensions.TaskbarControl.dll`、`extension.json`、`README.md`。直接把 zip 解压到扩展根目录即可，无需手动创建子目录：
+
+- 标准安装：`%AppData%\WuGesture\extensions\`
+- 便携模式：`<程序目录>\extensions\`
+
+解压后即为 `...\extensions\wugesture.taskbar-control\`，目录内直接包含上述三个文件。
+
+**已发布的 v1.0.0（旧结构例外）**：`wugesture.taskbar-control-1.0.0.zip` 根目录直接是 `WuGesture.Extensions.TaskbarControl.dll`、`extension.json`、`README.md` 三个文件，没有顶层文件夹；需手动解压到下列 `<id>` 目录：
 
 - 标准安装：`%AppData%\WuGesture\extensions\wugesture.taskbar-control\`
 - 便携模式：`<程序目录>\extensions\wugesture.taskbar-control\`
@@ -73,6 +80,12 @@
 - **多显示器同时处理**：隐藏/显示会同时作用于主任务栏与所有副任务栏，不支持只隐藏某一个显示器的任务栏。
 - 若其他程序或系统将任务栏重新显示，插件不会自动再次隐藏，需再次执行 `hide` 或 `toggle`。
 - 仅在 Windows 10/11 桌面版验证；Windows Server、精简版或替换了任务栏外壳的环境可能不存在 `Shell_TrayWnd`，动作会以失败结束（宿主提示「未找到任务栏窗口」）。
+
+## 发行说明
+
+- 每个版本的发行说明取自附注标签（形如 `taskbar-control-v1.1.0`）的标签正文，发布在 GitHub Release（中文）。
+- 发版前的说明草稿与留档保存在本地 `release-notes/taskbar-control-v<版本>.md`（被 `.gitignore` 忽略，不入库）；草稿由 `scripts/draft-release-notes.ps1 -Plugin TaskbarControl -NextVersion <版本>` 生成，人工改写后须完整交用户审核确认，再运行 `scripts/tag-release.ps1 -Plugin TaskbarControl -Version <版本>` 打标签推送（详见 `docs/扩展开发指南.md` §10.4）。
+- 首个已发布版本 v1.0.0 的说明已补写为本地留档 `release-notes/taskbar-control-v1.0.0.md`（不入库）；其发行 zip 为旧结构（根目录直接是三个文件）。
 
 ## 最低宿主版本
 
