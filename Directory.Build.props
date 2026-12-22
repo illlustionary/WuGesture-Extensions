@@ -9,8 +9,6 @@
     <AnalysisLevel>latest-recommended</AnalysisLevel>
     <EnableNETAnalyzers>true</EnableNETAnalyzers>
     <Deterministic>true</Deterministic>
-    <!-- 本仓库使用 SHA-256 对象格式，SDK 自带 SourceLink 仅接受 40 位 SHA-1 提交哈希，开启会在有提交后报错；关闭后不影响构建产物。 -->
-    <EnableSourceLink>false</EnableSourceLink>
     <!-- 只在 CI 中生成可复现的路径与时间戳，本地构建保持快速。 -->
     <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
     <!-- 全仓库工程许可元数据统一为 AGPL-3.0-only（与宿主、SDK 一致）。 -->

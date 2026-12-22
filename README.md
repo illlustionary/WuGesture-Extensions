@@ -54,7 +54,7 @@ WuGesture.Extensions/
 - PowerShell（Windows PowerShell 5.1 或 PowerShell 7 均可运行打包脚本）
 - 本地构建需要宿主仓库 `WuGesture` 与并排存在（如 `D:\Workspace\WuGesture`），用于解析 SDK 工程（见下文「SDK 引用与获取」）
 
-每个工程自行声明 `TargetFramework` 为 `net10.0-windows`（测试工程同样如此）。`Directory.Build.props` 只提供公共属性：`Nullable=enable`、`ImplicitUsings=enable`、`TreatWarningsAsErrors=true`、`AnalysisLevel=latest-recommended`、`EnableNETAnalyzers=true`、`Deterministic=true`、`EnableSourceLink=false`（仓库使用 SHA-256 对象格式，SDK 自带 SourceLink 仅接受 40 位 SHA-1 提交哈希）、`PackageLicenseExpression=AGPL-3.0-only`，以及仅在 `CI=true` 时开启的 `ContinuousIntegrationBuild`；并通过 `WuGestureSdkProject` 条件属性解析宿主 SDK 工程路径。`Directory.Packages.props` 启用中央包版本管理（`ManagePackageVersionsCentrally=true`），仅固定 4 个测试包版本（`Microsoft.NET.Test.Sdk` 18.13.0、`xunit` 2.9.3、`xunit.runner.visualstudio` 4.0.2、`coverlet.collector` 10.1.1），工程里的 `PackageReference` 不写 `Version`；SDK 不再是 NuGet 包。
+每个工程自行声明 `TargetFramework` 为 `net10.0-windows`（测试工程同样如此）。`Directory.Build.props` 只提供公共属性：`Nullable=enable`、`ImplicitUsings=enable`、`TreatWarningsAsErrors=true`、`AnalysisLevel=latest-recommended`、`EnableNETAnalyzers=true`、`Deterministic=true`、`PackageLicenseExpression=AGPL-3.0-only`，以及仅在 `CI=true` 时开启的 `ContinuousIntegrationBuild`；并通过 `WuGestureSdkProject` 条件属性解析宿主 SDK 工程路径。`Directory.Packages.props` 启用中央包版本管理（`ManagePackageVersionsCentrally=true`），仅固定 4 个测试包版本（`Microsoft.NET.Test.Sdk` 18.13.0、`xunit` 2.9.3、`xunit.runner.visualstudio` 4.0.2、`coverlet.collector` 10.1.1），工程里的 `PackageReference` 不写 `Version`；SDK 不再是 NuGet 包。
 
 ## SDK 引用与获取
 
