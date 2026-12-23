@@ -8,7 +8,7 @@
 - 本仓库是 WuGesture 的扩展 monorepo：**一个目录 = 一个插件**，从设计上支持多个插件并存，各自构建、各自发版。
 - 宿主仓库负责：契约 SDK（`WuGesture.Extensibility`）、扩展加载器、扩展管理页、文档。
 - 本仓库不修改宿主代码；需要新的契约能力时，先向宿主仓库提 Issue/PR，再升级 SDK 版本。
-- 首个插件：`extensions/TaskbarControl/`，插件 ID `wugesture.taskbar-control`，负责「隐藏任务栏（Windows 10 自动隐藏任务栏残留边线隐藏：把收起状态的任务栏窗口沿贴靠屏幕边缘向外移出可见厚度像素，不裁剪窗口）/ 显示任务栏 / 切换」。仅适用于 Windows 10 且需先在系统设置开启「自动隐藏任务栏」（插件只读检测、不修改系统设置）；Windows 11 无需安装。
+- 首个插件：`extensions/TaskbarControl/`，插件 ID `wugesture.taskbar-control`，负责「隐藏任务栏（Windows 10 自动隐藏任务栏残留边线隐藏：窗口连续稳定收起后按固定基准把任务栏窗口沿贴靠屏幕边缘向外移出可见厚度像素，动画中间帧与展开冷却期不采样、不移出，不裁剪窗口）/ 显示任务栏 / 切换」。仅适用于 Windows 10 且需先在系统设置开启「自动隐藏任务栏」（插件只读检测、不修改系统设置）；Windows 11 无需安装。
 
 ## 2. 许可与版权（硬约束）
 
@@ -96,7 +96,7 @@ WuGesture.Extensions/
 - 获取 SDK 的两种方式（推荐 ①）：
   1. **引用宿主 SDK 工程（推荐）**：CI 在 `.github/workflows/ci.yml` / `release.yml` 中把宿主仓库固定 tag `v1.18.0` 检出到 `deps/WuGesture`（`fetch-depth: 1`；需宿主 `v1.18.0` 正式发行后可用）；本地将宿主仓库克隆到并排目录 `..\WuGesture`，保证 `..\WuGesture\src\WuGesture.Extensibility\WuGesture.Extensibility.csproj` 存在。
   2. **引用宿主 Release ZIP 中的 SDK dll（备选）**：下载宿主 Release 资产 `WuGesture-v1.18.0-windows-x64.zip`（宿主 `v1.18.0` Release 只附带该发行包，SDK 程序集随宿主发行 ZIP 提供，不再附 nupkg），解压取出 `WuGesture.Extensibility.dll` 后以 `<Reference Include="WuGesture.Extensibility"><HintPath>...</HintPath><Private>false</Private></Reference>` 仅作编译引用，仍不得复制到插件输出。
-- 升级 SDK/契约时：更新 workflow 中固定的宿主 `ref`，核对 `extension.json` 的 `apiVersion` / `minHostVersion`、本文件与本仓库文档，并把结论同步写入跨仓库协作文档 `D:\Workspace\WuGesture-Shared\扩展系统协作.md`。
+- 升级 SDK/契约时：更新 workflow 中固定的宿主 `ref`，核对 `extension.json` 的 `apiVersion` / `minHostVersion`、本文件与本仓库文档，并把结论同步写入跨仓库协作文档 `D:\Workspace\WuGesture-Shared\扩展系统协作.md`（未关闭待办写 `扩展系统待办.md`）。
 
 ## 5. 行为与安全
 
@@ -116,10 +116,10 @@ WuGesture.Extensions/
 - **发行 zip 结构（新结构，自 v1.0.1 起）**：`artifacts/<id>-<version>.zip` 根目录只有一个 `<id>/` 顶层文件夹（如 `wugesture.taskbar-control/`），内含插件入口程序集 dll、`extension.json`、`README.md`，不含 `WuGesture.Extensibility.dll`（也不含任何 SDK dll）。用户**解压到 `%AppData%\WuGesture\extensions\`（便携模式 `<程序目录>\extensions\`）即可**，无需手动创建子目录。**例外**：已发布的 v1.0.0 zip 仍是旧结构（根目录直接是 dll、`extension.json`、`README.md` 三个文件，需手动解压到 `...\extensions\wugesture.taskbar-control\`）；文档中必须区分「v1.0.0 旧结构」与「v1.0.1 起新结构」。
 - **发版流程（仿宿主）**：
   1. 更新 `extension.json` 的 `version`（语义化版本，不带 `v` 前缀），按需确认可选 `keywords`（`string[]`，建议 2~3 个短标签）与清单其余字段，并确认本地门禁全绿：`dotnet build WuGesture.Extensions.slnx -warnaserror`、`dotnet test`、`dotnet format --verify-no-changes`、`pwsh -NoProfile -File scripts/pack.ps1 -Plugin <目录名> -Configuration Release`。
-  2. 写发行说明草稿：`pwsh -NoProfile -File scripts/draft-release-notes.ps1 -Plugin TaskbarControl -NextVersion 1.1.3`，生成本地草稿 `release-notes/<标签>.md`（标签形如 `taskbar-control-v1.1.3`；要求 `extension.json` 的 `version` 已更新为 `1.1.3`，且大于该插件上一个发行标签的版本）。
+  2. 写发行说明草稿：`pwsh -NoProfile -File scripts/draft-release-notes.ps1 -Plugin TaskbarControl -NextVersion 1.1.4`，生成本地草稿 `release-notes/<标签>.md`（标签形如 `taskbar-control-v1.1.4`；要求 `extension.json` 的 `version` 已更新为 `1.1.4`，且大于该插件上一个发行标签的版本）。
   3. 人工改写为面向用户的说明，删除草稿 HTML 注释与「参考」区（不得残留草稿标记）。
   4. **必须把最终正文完整展示给用户审查，经用户明确确认后才能打标签推送；未经确认不得创建或推送发行标签、不得自行发行。**
-  5. 确认后运行 `pwsh -NoProfile -File scripts/tag-release.ps1 -Plugin TaskbarControl -Version 1.1.3`（可选 `-SkipPush` 只创建本地标签）。脚本校验说明文件存在且非空、不含草稿标记、`extension.json` 的 `version` 与标签一致、本地与远端均无同名标签、提示未推送提交；用 `git tag -a --cleanup=verbatim -F <说明文件>` 创建附注标签并推送。**执行前本地门禁须全绿。**
+  5. 确认后运行 `pwsh -NoProfile -File scripts/tag-release.ps1 -Plugin TaskbarControl -Version 1.1.4`（可选 `-SkipPush` 只创建本地标签）。脚本校验说明文件存在且非空、不含草稿标记、`extension.json` 的 `version` 与标签一致、本地与远端均无同名标签、提示未推送提交；用 `git tag -a --cleanup=verbatim -F <说明文件>` 创建附注标签并推送。**执行前本地门禁须全绿。**
   6. 推送标签触发 `release.yml`：从附注标签正文提取发行说明到 `RELEASE_NOTES.md`（校验非空且无草稿标记），执行构建、测试、格式检查（`Check formatting`）、打包；随后执行 `Prepare previous catalog`（`gh api` 查 releases，跳过 draft/prerelease 与当前 tag，下载上一个已发布且含 `catalog.json` 的 Release 的该资产）与 `Generate plugin catalog`（调用 `scripts/generate-catalog.ps1` 输出 `artifacts/catalog.json`）；最后用 `gh release create/edit --notes-file` 创建或更新 GitHub Release（中文说明），同时上传 `<id>-<version>.zip` 与 `catalog.json`（`--clobber` 幂等）。
 - **插件索引 `catalog.json`（派生，不入库）**：真源为各插件 `extensions/*/extension.json`；发版 CI 计算本次 zip 的 `sha256`/`size` 并拼 `downloadUrl`（`https://github.com/<repo>/releases/download/<tag>/<zip文件名>`），其余已发布插件的这三字段沿用上一个非当前 tag、已发布且含 `catalog.json` 的 Release 中同 `id`（忽略大小写）条目；仓库内存在但既非本次发版又找不到历史索引条目的扩展必须使生成失败（不得静默漏项）；空字符串可选字段省略；条目按 `id` 升序（区分大小写）；结构 `{ "schemaVersion": 1, "plugins": [...] }`。宿主 `ExtensionStore` 只取最新非 draft/prerelease 且含名为 `catalog.json` 资产的 Release 中的单一全局文件（不是每扩展独立文件）。**禁止手改、不入库**；详见 `docs/扩展开发指南.md` §10.6。
 - **`release-notes/` 本地忽略**：`release-notes/` 被 `.gitignore` 忽略，草稿与留档只保留在本地，不要 `git add -f` 强制提交。首个已发布版本 v1.0.0 的说明已补写为本地留档 `release-notes/taskbar-control-v1.0.0.md`（不入库；其 zip 为旧结构）。
@@ -140,7 +140,7 @@ WuGesture.Extensions/
 3. 不擅自新增第三方依赖；需要时先说明理由并征得同意。
 4. 不修改宿主仓库（`D:\Workspace\WuGesture`），除非用户另行授权。
 5. 复用第三方代码前必须先更新 `THIRD-PARTY-NOTICES.md`。
-6. **跨仓库协作文档长期维护**：修改任何影响扩展系统的代码或文档后，必须同步更新跨仓库协作文档 `D:\Workspace\WuGesture-Shared\扩展系统协作.md`（契约摘要、已确认约定、待确认问题、变更记录；只追加结论、不改写他人记录、不在共享目录放代码/脚本/dll）。功能收尾时再落回宿主设计文档与本仓库文档；不要只在对话里口头说明。**精简规则**：已完成且双方都已在协作文档中确认的条目，可按文件头「精简规则」协商清理——一方在原条目旁标注「提议清理（发起方/日期）」并给出拟保留的一句摘要，另一方明确同意后，方可删除详细内容、仅保留一行结论摘要；未经对方确认不得删除他人记录，未关闭或单方完成的事项不清理。
+6. **跨仓库协作文档长期维护**：修改任何影响扩展系统的代码或文档后，必须同步更新跨仓库协作文档（只追加结论、不改写他人记录、不在共享目录放代码/脚本/dll）；功能收尾时再落回宿主设计文档与本仓库文档，不要只在对话里口头说明。共享目录 `D:\Workspace\WuGesture-Shared\` 按三份文档分工：**例行会话只读** `扩展系统待办.md`（只记未关闭事项，关闭后从待办删除并在协作 §5 追加一行结论）；契约/约定与变更记录写 `扩展系统协作.md`（规划开始或提到契约/约定/设计时按节读取）；历史提交号、协商往来与实现细节入 `扩展系统协作-归档.md`（不默认读取，仅追溯时读）。**精简规则**：已完成且双方都已在协作文档中确认的条目，按协作文件头「精简规则」协商清理——一方在原条目旁标注「提议清理（发起方/日期）」并给出拟保留的一句摘要，另一方明确同意后，方可压缩或移出详细内容、仅保留一行结论摘要；未经对方确认不得删除他人记录，未关闭或单方完成的事项不清理。
 7. **发版纪律**：发版必须走「写 `release-notes/<标签>.md` 草稿 → 人工改写 → 最终正文完整交用户审核 → 用户明确确认 → `tag-release.ps1` 打标签推送」流程；执行前本地门禁全绿。不得自行发行，不得未经用户确认创建或推送发行标签，不得跳过用户审核；`release-notes/` 为本地忽略目录，不得 `git add -f`。
 
 ## 9. 参考项目与致谢

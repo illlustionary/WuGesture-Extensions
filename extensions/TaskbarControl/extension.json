@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "wugesture.taskbar-control",
   "name": "任务栏控制",
-  "version": "1.1.3",
+  "version": "1.1.4",
   "author": "illlustionary",
   "description": "仅适用于 Windows 10：需先在系统设置中开启任务栏自动隐藏。进入隐藏模式后将收起的任务栏移出屏幕 2 像素以隐藏残留边线，鼠标移到任务栏或按 Win 键、打开开始菜单时自动完整显示，收起后恢复隐藏；支持隐藏、显示、切换。Windows 11 请直接使用系统自带自动隐藏，无需安装本插件。",
   "keywords": ["任务栏", "自动隐藏", "Windows 10"],

@@ -8,11 +8,13 @@ namespace WuGesture.Extensions.TaskbarControl;
 /// <summary>
 /// 任务栏控制核心逻辑：面向 Windows 10 的「常驻隐藏模式」。
 /// 前提是系统已开启任务栏自动隐藏；进入隐藏模式后启动 20ms 轮询的轻量后台监视线程，
-/// 周期性实时枚举主/副任务栏窗口，对处于自动隐藏「收起」状态的任务栏窗口沿其贴靠的屏幕边缘
-/// 向外移出 2 像素（完整离屏，消除残留边线/白条）；当 Win 键、开始菜单或外壳将任务栏滑出（展开）时
-/// 仅删除偏移记录、由 explorer 控制完整显示，之后再次收起时重新移出。
-/// 光标到达任务栏对应的屏幕边缘时，将已偏移窗口移回原位并交给 explorer 原生自动隐藏展开；
-/// 光标离开且任务栏仍收起时再移出。退出隐藏模式或释放时停止监视线程并把仍处偏移位置的窗口移回原位。
+/// 周期性实时枚举主/副任务栏窗口，按窗口尺寸自适应判断自动隐藏的「收起」与「展开」状态：
+/// 仅在收起状态连续稳定若干 tick 后采集固定基准快照（原位置、宽高、显示器、贴靠边、可见厚度），
+/// 以基准按绝对坐标沿贴靠的屏幕边缘向外移出可见厚度像素（完整离屏，消除残留边线/白条）；
+/// 动画中间帧、展开冷却期与位置变化中均不采样、不移出，避免与 explorer 动画抢位置导致基准漂移。
+/// 当 Win 键、开始菜单或外壳将任务栏滑出（展开）时清理偏移记录、由 explorer 控制完整显示；
+/// 光标到达任务栏对应的屏幕边缘时，将已偏移窗口移回基准位置并交给 explorer 原生自动隐藏展开；
+/// 光标离开且任务栏重新稳定收起后再移出。退出隐藏模式或释放时停止监视线程并把仍处偏移位置的窗口移回原位。
 /// 所有状态由同一把锁保护；不注入 DLL、不安装钩子、不修改注册表/系统设置、不联网、不需要管理员权限。
 /// </summary>
 internal sealed class TaskbarController : IDisposable
@@ -31,15 +33,24 @@ internal sealed class TaskbarController : IDisposable
     private const string DisposedMessage = "任务栏控制已释放，请重新加载扩展";
     private const int MonitorJoinTimeoutMs = 1000;
     private const string MonitorThreadName = "TaskbarControl.Monitor";
-    private const int CollapsedThicknessThreshold = 4;
-    private const int PositionTolerance = 1;
+
+    // 窗口矩形连续保持不变的 tick 数达到该值才视为「稳定」，只有稳定收起才允许采样基准或移出。
+    private const int StableTickCount = 3;
+
+    // 检测到展开后保持的冷却 tick 数（20ms 轮询下约 200ms），期间不采样、不移出，避免与 explorer 动画抢位置。
+    private const int ExpandCooldownTicks = 10;
+
+    // 位置等价判断容差（像素）：仅用于当前位置 ≈ 基准/移出位置，容忍高 DPI 缩放与坐标舍入带来的 1~2 像素误差；
+    // 稳定性判定不使用容差，要求相邻 tick 的窗口矩形完全一致（慢速动画每 tick 位移 ≤2px 也不会被误判为稳定）。
+    private const int PositionTolerance = 2;
 
     private readonly ITaskbarNative _native;
     private readonly int _pollIntervalMs;
     private readonly object _gate = new();
 
-    // 已移出窗口的偏移记录：键为任务栏窗口句柄；实时枚举清理已消失句柄，避免 explorer 重启后误操作。
-    private readonly Dictionary<IntPtr, TaskbarOffset> _offsets = [];
+    // 每个任务栏窗口的隐藏状态（基准快照、偏移记录、稳定性追踪与展开冷却）：
+    // 键为任务栏窗口句柄；实时枚举清理已消失句柄，避免 explorer 重启后误操作。
+    private readonly Dictionary<IntPtr, TaskbarWindowState> _windowStates = [];
     private bool _hiddenMode;
     private bool _disposed;
     private Thread? _monitorThread;
@@ -67,8 +78,8 @@ internal sealed class TaskbarController : IDisposable
     }
 
     /// <summary>
-    /// 进入任务栏隐藏模式：要求系统已开启任务栏自动隐藏；进入后立即同步将收起状态的任务栏移出 2 像素，
-    /// 并启动后台监视线程持续处理展开/收起、光标贴边交接与 explorer 重启带来的窗口变化。
+    /// 进入任务栏隐藏模式：要求系统已开启任务栏自动隐藏；进入后立即同步观察一次（收起状态连续稳定后
+    /// 按固定基准移出可见厚度像素），并启动后台监视线程持续处理展开/收起、光标贴边交接与 explorer 重启带来的窗口变化。
     /// 已处于隐藏模式时幂等成功并同步刷新一次；未开启自动隐藏时返回带中文指引的失败结果。
     /// </summary>
     /// <returns>操作结果；成功时 <see cref="TaskbarOperationResult.Success"/> 为 <see langword="true"/>。</returns>
@@ -96,7 +107,7 @@ internal sealed class TaskbarController : IDisposable
             _hiddenMode = true;
             try
             {
-                // 进入后立即同步执行一次移出/更新，不等待后台线程首次轮询。
+                // 进入后立即同步观察一次；窗口连续稳定收起后才在后续 tick 移出，不等待后台线程首次轮询。
                 ApplyHiddenTickLocked();
                 StartMonitorLocked();
             }
@@ -119,7 +130,7 @@ internal sealed class TaskbarController : IDisposable
 
     /// <summary>
     /// 退出任务栏隐藏模式并停止后台监视线程；将所有仍处于移出位置的窗口移回原位恢复完整显示，
-    /// 已自行展开或位置已变化的任务栏不做移动；清空偏移记录。
+    /// 已自行展开或位置已变化的任务栏不做移动；清空全部窗口状态（基准、稳定性、冷却与偏移记录）。
     /// 未处于隐藏模式时同样成功且幂等；无任务栏窗口时也成功。
     /// </summary>
     /// <returns>操作结果；成功时 <see cref="TaskbarOperationResult.Success"/> 为 <see langword="true"/>。</returns>
@@ -181,7 +192,7 @@ internal sealed class TaskbarController : IDisposable
 
     /// <summary>
     /// 释放控制器：幂等且绝不抛异常。停止后台监视线程（带超时等待退出），
-    /// 将仍处于移出位置的窗口移回原位并清空偏移记录（内部异常只写调试日志）；之后动作一律失败。
+    /// 将仍处于移出位置的窗口移回原位并清空全部窗口状态（内部异常只写调试日志）；之后动作一律失败。
     /// 宿主在禁用、重载或退出扩展时调用。
     /// </summary>
     public void Dispose()
@@ -198,8 +209,14 @@ internal sealed class TaskbarController : IDisposable
             }
 
             _disposed = true;
-            shouldRestore = _offsets.Count > 0;
+            shouldRestore = HasMovedWindowLocked();
             _hiddenMode = false;
+            if (!shouldRestore)
+            {
+                // 无偏移记录时无需枚举恢复，直接丢弃基准/稳定性/冷却状态。
+                _windowStates.Clear();
+            }
+
             thread = _monitorThread;
             stopSignal = _monitorStopSignal;
             _monitorThread = null;
@@ -229,7 +246,7 @@ internal sealed class TaskbarController : IDisposable
                 }
                 catch (Exception exception)
                 {
-                    _offsets.Clear();
+                    _windowStates.Clear();
                     Debug.WriteLine($"[TaskbarControl] 释放时恢复任务栏失败：{exception.Message}");
                 }
             }
@@ -257,29 +274,28 @@ internal sealed class TaskbarController : IDisposable
 
     /// <summary>
     /// 隐藏模式下的单次同步更新（调用方必须持有 <see cref="_gate"/>）：
-    /// 实时枚举全部任务栏窗口并清理已消失句柄的偏移记录；按窗口矩形与所属显示器矩形判断贴靠边缘与可见厚度：
-    /// 可见厚度 &gt; 4 视为展开（仅清除记录不移动）；厚度 &lt;= 4 视为收起，光标位于对应屏幕边缘时把已偏移窗口
-    /// 移回原位交接给 explorer，否则在厚度 &gt; 0 且未处于移出位置时沿边缘向外移出厚度像素；厚度 == 0 时保持不动。
+    /// 实时枚举全部任务栏窗口并清理已消失句柄的窗口状态，更新每个窗口的稳定性追踪与展开冷却；
+    /// 按窗口尺寸自适应判定收起/展开（收起：贴边且 0 &lt; 厚度 &lt;= max(2, 短边 / 4)；展开：厚度超过该阈值或未贴边）：
+    /// 展开时清稳定计数、刷新冷却，若存在偏移记录且当前位置仍在移出位置则写回基准原位置，否则仅删除记录；
+    /// 光标贴边时把偏移窗口移回基准位置交接给 explorer 并清稳定计数；
+    /// 仅稳定收起、不在冷却期且不在移出位置时，以固定基准（首次或失效后重新采集）沿边缘向外移出基准厚度；
+    /// 动画中间帧（位置未稳定）不采样、不移出；厚度 == 0 表示已完全移出，保持不动。
     /// </summary>
     private void ApplyHiddenTickLocked()
     {
         var windows = _native.FindTaskbarWindows();
-
-        if (_offsets.Count > 0)
+        var liveHandles = new HashSet<IntPtr>();
+        foreach (var window in windows)
         {
-            // explorer 重启后旧句柄消失：清理列表中不再存在的句柄记录，避免句柄复用误操作。
-            var liveHandles = new HashSet<IntPtr>();
-            foreach (var window in windows)
-            {
-                liveHandles.Add(window.Handle);
-            }
+            liveHandles.Add(window.Handle);
+        }
 
-            foreach (var handle in _offsets.Keys.ToArray())
+        // explorer 重启后旧句柄消失：清理列表中不再存在的句柄状态，避免句柄复用误操作。
+        foreach (var handle in _windowStates.Keys.ToArray())
+        {
+            if (!liveHandles.Contains(handle))
             {
-                if (!liveHandles.Contains(handle))
-                {
-                    _offsets.Remove(handle);
-                }
+                _windowStates.Remove(handle);
             }
         }
 
@@ -291,92 +307,214 @@ internal sealed class TaskbarController : IDisposable
                 continue;
             }
 
-            if (!TryGetDockedEdge(bounds, out var edge, out var thickness))
+            if (!_windowStates.TryGetValue(window.Handle, out var state))
             {
-                // 未贴靠任何屏幕边缘：视为可见/展开，仅清除偏移记录，不移动窗口。
-                _offsets.Remove(window.Handle);
+                state = new TaskbarWindowState();
+                _windowStates.Add(window.Handle, state);
+            }
+
+            var rect = bounds.Window;
+            UpdateStability(state, rect);
+
+            var docked = TryGetDockedEdge(bounds, out var edge, out var thickness);
+            if (state.Baseline is { } invalidBaseline
+                && (invalidBaseline.WindowWidth != rect.Width
+                    || invalidBaseline.WindowHeight != rect.Height
+                    || invalidBaseline.Monitor != bounds.Monitor
+                    || invalidBaseline.Edge != edge))
+            {
+                // 基准失效（窗口宽高/显示器矩形/贴靠边变化或不再贴边）：丢弃基准与偏移记录，允许后续重新采集。
+                state.Baseline = null;
+                state.Moved = null;
+            }
+
+            var inCooldown = state.CooldownTicks > 0;
+            if (state.CooldownTicks > 0)
+            {
+                state.CooldownTicks--;
+            }
+
+            if (!docked)
+            {
+                // 未贴靠任何屏幕边缘：视为展开，按展开分支处理。
+                HandleExpandedLocked(window.Handle, state, rect);
                 continue;
             }
 
-            if (thickness > CollapsedThicknessThreshold)
+            // 水平任务栏用窗口高、垂直任务栏用窗口宽计算自适应收起阈值。
+            var shortSide = rect.Width >= rect.Height ? rect.Height : rect.Width;
+            var collapseThreshold = Math.Max(2, shortSide / 4);
+            if (thickness > collapseThreshold)
             {
-                // 展开（Win 键/开始菜单/外壳滑出）：explorer 已接管位置，仅删除记录，不移动窗口。
-                _offsets.Remove(window.Handle);
+                // 展开（Win 键/开始菜单/外壳滑出）：explorer 已接管位置。
+                HandleExpandedLocked(window.Handle, state, rect);
                 continue;
             }
 
-            // 以下为收起状态（含已完全移出屏幕厚度为 0 的情况）。
             if (IsCursorAtEdge(cursor.X, cursor.Y, bounds.Monitor, edge))
             {
-                if (_offsets.Remove(window.Handle, out var previous))
+                if (state.Moved is not null)
                 {
-                    // 光标到达屏幕边缘：先把偏移窗口移回原位，交给 explorer 原生自动隐藏展开。
-                    if (!_native.MoveTaskbarWindow(window.Handle, previous.OriginalLeft, previous.OriginalTop))
+                    if (state.Baseline is { } baseline)
                     {
-                        Debug.WriteLine($"[TaskbarControl] 光标贴边时恢复任务栏窗口位置失败：0x{window.Handle.ToInt64():X}");
+                        // 光标到达屏幕边缘：先把偏移窗口移回基准位置，交给 explorer 原生自动隐藏展开。
+                        if (!_native.MoveTaskbarWindow(window.Handle, baseline.OriginalLeft, baseline.OriginalTop))
+                        {
+                            Debug.WriteLine($"[TaskbarControl] 光标贴边时恢复任务栏窗口位置失败：0x{window.Handle.ToInt64():X}");
+                        }
                     }
+
+                    state.Moved = null;
                 }
 
-                // 本轮不重新偏移；本来没偏移也不动，让 explorer 原生展开。
+                // 清稳定计数，本轮不重新偏移；光标离开后需重新稳定（且不在冷却期）才再次移出。
+                state.StableTicks = 0;
                 continue;
             }
 
             if (thickness == 0)
             {
-                // 已完全移出屏幕：有记录保持，无记录不处理。
+                // 已完全移出屏幕：不动。
                 continue;
             }
 
-            if (_offsets.TryGetValue(window.Handle, out var existing)
-                && IsNearPosition(bounds.Window, existing.MovedLeft, existing.MovedTop))
+            // 以下为收起状态（0 < thickness <= collapseThreshold）。
+            if (inCooldown || state.StableTicks < StableTickCount)
             {
-                // 当前已处于记录的移出位置：不重复移动。
+                // 展开冷却期内不采样、不移出；位置未稳定（动画中间帧）同样不采样、不移出。
                 continue;
             }
 
-            var left = bounds.Window.Left;
-            var top = bounds.Window.Top;
-            var targetLeft = left;
-            var targetTop = top;
-            switch (edge)
+            if (IsAtMovedPosition(rect, state))
             {
-                case TaskbarEdge.Top:
-                    targetTop = top - thickness;
-                    break;
-                case TaskbarEdge.Bottom:
-                    targetTop = top + thickness;
-                    break;
-                case TaskbarEdge.Left:
-                    targetLeft = left - thickness;
-                    break;
-                case TaskbarEdge.Right:
-                    targetLeft = left + thickness;
-                    break;
+                // 当前已处于记录的移出位置（比基准更近/等距）：不重复移动，避免与 explorer 抖动抢位置。
+                continue;
             }
 
+            var currentBaseline = state.Baseline;
+            if (currentBaseline is null
+                || !IsNearPosition(
+                    rect,
+                    currentBaseline.Value.OriginalLeft,
+                    currentBaseline.Value.OriginalTop))
+            {
+                // 稳定收起时采集基准快照；若当前位置离基准超出容差（且不在移出位置附近），
+                // 说明 explorer 稳定地重置了收起位置，丢弃旧基准/记录后重新采集（动画帧因未稳定不会走到这里）。
+                currentBaseline = new TaskbarBaseline(
+                    rect.Left,
+                    rect.Top,
+                    rect.Width,
+                    rect.Height,
+                    bounds.Monitor,
+                    edge,
+                    thickness);
+                state.Baseline = currentBaseline;
+                state.Moved = null;
+            }
+
+            var (targetLeft, targetTop) = ComputeMoveTarget(currentBaseline.Value);
             if (_native.MoveTaskbarWindow(window.Handle, targetLeft, targetTop))
             {
-                // 记录原始位置与移出位置；explorer 把带残边窗口重置回来或首次进入时覆盖旧记录。
-                _offsets[window.Handle] = new TaskbarOffset(
-                    left,
-                    top,
-                    targetLeft,
-                    targetTop,
-                    targetLeft - left,
-                    targetTop - top);
+                // 移动成功后记录移出位置，保持基准不变；窗口实际位置已变，稳定性按新位置重新累计。
+                state.Moved = new TaskbarMove(targetLeft, targetTop);
+                state.LastRect = new TaskbarRect(targetLeft, targetTop, targetLeft + rect.Width, targetTop + rect.Height);
+                state.HasLastRect = true;
+                state.StableTicks = 1;
             }
         }
     }
 
     /// <summary>
-    /// 将所有仍处偏移位置的窗口移回原位置并清空偏移记录（调用方必须持有 <see cref="_gate"/>）。
-    /// 仅当窗口仍存在且当前位置约等于记录的移出位置时才移回；已展开或位置已变化的不移动。
+    /// 处理展开状态（调用方必须持有 <see cref="_gate"/>）：清稳定计数并进入/刷新展开冷却；
+    /// 若存在偏移记录，仅当当前位置仍在移出位置容差内时写回基准原位置，否则只删除记录、不移动窗口。
+    /// 基准（若未因宽高/显示器/贴靠边变化失效）保留，供下次收起复用。
+    /// </summary>
+    /// <param name="handle">任务栏窗口句柄。</param>
+    /// <param name="state">该窗口的隐藏状态。</param>
+    /// <param name="rect">窗口当前矩形。</param>
+    private void HandleExpandedLocked(IntPtr handle, TaskbarWindowState state, in TaskbarRect rect)
+    {
+        state.StableTicks = 0;
+        state.CooldownTicks = ExpandCooldownTicks;
+        if (state.Moved is { } moved)
+        {
+            if (state.Baseline is { } baseline && IsNearPosition(rect, moved.Left, moved.Top))
+            {
+                if (!_native.MoveTaskbarWindow(handle, baseline.OriginalLeft, baseline.OriginalTop))
+                {
+                    Debug.WriteLine($"[TaskbarControl] 展开时恢复任务栏窗口位置失败：0x{handle.ToInt64():X}");
+                }
+            }
+
+            state.Moved = null;
+        }
+    }
+
+    /// <summary>
+    /// 更新窗口稳定性追踪（调用方必须持有 <see cref="_gate"/>）：与上一次观察到的矩形精确比较，
+    /// 矩形完全一致（Left/Top/Width/Height 均相等，不使用容差）才累加连续稳定计数，否则重置为 1（本轮为新的观察）。
+    /// </summary>
+    /// <param name="state">该窗口的隐藏状态。</param>
+    /// <param name="rect">窗口当前矩形。</param>
+    private static void UpdateStability(TaskbarWindowState state, in TaskbarRect rect)
+    {
+        var unchanged = state.HasLastRect && IsSameWindowRect(state.LastRect, rect);
+        state.LastRect = rect;
+        state.HasLastRect = true;
+        if (unchanged)
+        {
+            if (state.StableTicks < StableTickCount)
+            {
+                state.StableTicks++;
+            }
+        }
+        else
+        {
+            state.StableTicks = 1;
+        }
+    }
+
+    /// <summary>
+    /// 按固定基准计算移出目标位置（绝对屏幕坐标）：沿基准贴靠边向外偏移基准采集时的可见厚度，
+    /// 与原逻辑方向一致（顶部向上、底部向下、左侧向左、右侧向右）。
+    /// </summary>
+    /// <param name="baseline">固定基准快照。</param>
+    /// <returns>目标窗口左上角坐标。</returns>
+    private static (int Left, int Top) ComputeMoveTarget(in TaskbarBaseline baseline)
+    {
+        var left = baseline.OriginalLeft;
+        var top = baseline.OriginalTop;
+        switch (baseline.Edge)
+        {
+            case TaskbarEdge.Top:
+                top -= baseline.OriginalThickness;
+                break;
+            case TaskbarEdge.Bottom:
+                top += baseline.OriginalThickness;
+                break;
+            case TaskbarEdge.Left:
+                left -= baseline.OriginalThickness;
+                break;
+            case TaskbarEdge.Right:
+                left += baseline.OriginalThickness;
+                break;
+        }
+
+        return (left, top);
+    }
+
+    /// <summary>
+    /// 将所有仍处偏移位置的窗口移回基准原位置并清空全部窗口状态（基准、稳定性、冷却与偏移记录）
+    /// （调用方必须持有 <see cref="_gate"/>）。仅当窗口仍存在且当前位置约等于记录的移出位置时才移回；
+    /// 已展开或位置已变化的不移动。无偏移记录时直接清空状态、不枚举窗口。
     /// 逐项尽力恢复，不因单个失败中断其余恢复；返回首个异常供调用方决定抛出或记录。
     /// </summary>
+    /// <returns>恢复过程中遇到的首个异常；全部成功或无偏移记录时为 <see langword="null"/>。</returns>
     private Exception? RestoreAllOffsetWindowsLocked()
     {
-        if (_offsets.Count == 0)
+        if (!HasMovedWindowLocked())
         {
+            _windowStates.Clear();
             return null;
         }
 
@@ -391,8 +529,13 @@ internal sealed class TaskbarController : IDisposable
             firstError = exception;
         }
 
-        foreach (var (handle, offset) in _offsets.ToArray())
+        foreach (var (handle, state) in _windowStates.ToArray())
         {
+            if (state.Moved is not { } moved || state.Baseline is not { } baseline)
+            {
+                continue;
+            }
+
             if (liveHandles is null || !liveHandles.Contains(handle))
             {
                 continue;
@@ -401,9 +544,9 @@ internal sealed class TaskbarController : IDisposable
             try
             {
                 if (_native.TryGetTaskbarBounds(handle, out var bounds)
-                    && IsNearPosition(bounds.Window, offset.MovedLeft, offset.MovedTop))
+                    && IsNearPosition(bounds.Window, moved.Left, moved.Top))
                 {
-                    if (!_native.MoveTaskbarWindow(handle, offset.OriginalLeft, offset.OriginalTop))
+                    if (!_native.MoveTaskbarWindow(handle, baseline.OriginalLeft, baseline.OriginalTop))
                     {
                         Debug.WriteLine($"[TaskbarControl] 恢复任务栏窗口位置失败：0x{handle.ToInt64():X}");
                     }
@@ -415,8 +558,25 @@ internal sealed class TaskbarController : IDisposable
             }
         }
 
-        _offsets.Clear();
+        _windowStates.Clear();
         return firstError;
+    }
+
+    /// <summary>
+    /// 判断当前是否存在偏移记录（调用方必须持有 <see cref="_gate"/>）。
+    /// </summary>
+    /// <returns>至少一个窗口处于移出位置时返回 <see langword="true"/>。</returns>
+    private bool HasMovedWindowLocked()
+    {
+        foreach (var state in _windowStates.Values)
+        {
+            if (state.Moved is not null)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -500,7 +660,43 @@ internal sealed class TaskbarController : IDisposable
     }
 
     /// <summary>
-    /// 判断窗口当前位置是否约等于指定位置（容差 1 像素）。
+    /// 判断窗口当前位置是否处于移出位置（容差 <see cref="PositionTolerance"/> 内）；当基准与移出位置距离很近
+    /// （例如可见厚度 2px 时两者相距仅 2px）导致当前位置同时落在两者容差内时，以距更近者为准，
+    /// 避免把已回到基准收起位置的窗口误判为仍在移出位置而不再移出。
+    /// </summary>
+    /// <param name="window">窗口当前矩形。</param>
+    /// <param name="state">该窗口的隐藏状态。</param>
+    /// <returns>当前位置更接近（或等距于）移出位置时返回 <see langword="true"/>。</returns>
+    private static bool IsAtMovedPosition(in TaskbarRect window, TaskbarWindowState state)
+    {
+        if (state.Moved is not { } moved || !IsNearPosition(window, moved.Left, moved.Top))
+        {
+            return false;
+        }
+
+        if (state.Baseline is not { } baseline)
+        {
+            return true;
+        }
+
+        return PositionDistance(window, moved.Left, moved.Top)
+            <= PositionDistance(window, baseline.OriginalLeft, baseline.OriginalTop);
+    }
+
+    /// <summary>
+    /// 计算窗口左上角到指定位置的距离（曼哈顿距离，像素），用于区分容差范围内的更近位置。
+    /// </summary>
+    /// <param name="window">窗口当前矩形。</param>
+    /// <param name="left">目标左边界。</param>
+    /// <param name="top">目标上边界。</param>
+    /// <returns>左、上边界差值绝对值之和。</returns>
+    private static int PositionDistance(in TaskbarRect window, int left, int top)
+    {
+        return Math.Abs(window.Left - left) + Math.Abs(window.Top - top);
+    }
+
+    /// <summary>
+    /// 判断窗口当前位置是否约等于指定位置（容差 <see cref="PositionTolerance"/> 像素）。
     /// </summary>
     /// <param name="window">窗口当前矩形。</param>
     /// <param name="left">目标左边界。</param>
@@ -510,6 +706,21 @@ internal sealed class TaskbarController : IDisposable
     {
         return Math.Abs(window.Left - left) <= PositionTolerance
             && Math.Abs(window.Top - top) <= PositionTolerance;
+    }
+
+    /// <summary>
+    /// 判断两个窗口矩形是否完全一致（Left/Top/Width/Height 精确相等，不使用容差）。
+    /// 仅用于稳定性判定：慢速展开/收起动画每 tick 可能只位移 ≤2px，若使用容差会被误判为稳定。
+    /// </summary>
+    /// <param name="first">上一次观察到的窗口矩形。</param>
+    /// <param name="second">当前窗口矩形。</param>
+    /// <returns>位置与宽高完全相同时返回 <see langword="true"/>。</returns>
+    private static bool IsSameWindowRect(in TaskbarRect first, in TaskbarRect second)
+    {
+        return first.Left == second.Left
+            && first.Top == second.Top
+            && first.Width == second.Width
+            && first.Height == second.Height;
     }
 
     /// <summary>
@@ -641,19 +852,53 @@ internal sealed class TaskbarController : IDisposable
     }
 
     /// <summary>
-    /// 单个任务栏窗口的偏移记录：原始位置、移出位置与偏移量。
+    /// 稳定收起时采集的固定基准快照：原位置、窗口宽高、所属显示器矩形、贴靠边与当时可见厚度。
+    /// 基准一旦固定，后续 tick 不覆盖，仅在句柄消失、宽高/显示器/贴靠边变化或稳定收起位置被重置时丢弃重采。
     /// </summary>
-    /// <param name="OriginalLeft">偏移前窗口左边界。</param>
-    /// <param name="OriginalTop">偏移前窗口上边界。</param>
-    /// <param name="MovedLeft">移出后窗口左边界。</param>
-    /// <param name="MovedTop">移出后窗口上边界。</param>
-    /// <param name="Dx">水平偏移量（像素，沿边缘向外为正/负）。</param>
-    /// <param name="Dy">垂直偏移量（像素，沿边缘向外为正/负）。</param>
-    private readonly record struct TaskbarOffset(
+    /// <param name="OriginalLeft">基准原位置左边界。</param>
+    /// <param name="OriginalTop">基准原位置上边界。</param>
+    /// <param name="WindowWidth">基准采集时的窗口宽度。</param>
+    /// <param name="WindowHeight">基准采集时的窗口高度。</param>
+    /// <param name="Monitor">基准采集时的所属显示器矩形（<c>rcMonitor</c>）。</param>
+    /// <param name="Edge">基准采集时的贴靠边。</param>
+    /// <param name="OriginalThickness">基准采集时的可见厚度（移出距离）。</param>
+    private readonly record struct TaskbarBaseline(
         int OriginalLeft,
         int OriginalTop,
-        int MovedLeft,
-        int MovedTop,
-        int Dx,
-        int Dy);
+        int WindowWidth,
+        int WindowHeight,
+        TaskbarRect Monitor,
+        TaskbarEdge Edge,
+        int OriginalThickness);
+
+    /// <summary>
+    /// 单个任务栏窗口的移出位置记录：成功移出后窗口左上角的绝对屏幕坐标。
+    /// </summary>
+    /// <param name="Left">移出后窗口左边界。</param>
+    /// <param name="Top">移出后窗口上边界。</param>
+    private readonly record struct TaskbarMove(int Left, int Top);
+
+    /// <summary>
+    /// 单个任务栏窗口的隐藏状态：固定基准快照、偏移记录、稳定性追踪与展开冷却计数。
+    /// </summary>
+    private sealed class TaskbarWindowState
+    {
+        /// <summary>稳定收起时采集的固定基准快照；未采集或已失效时为 <see langword="null"/>。</summary>
+        public TaskbarBaseline? Baseline { get; set; }
+
+        /// <summary>移出位置记录；未移出或已清理时为 <see langword="null"/>。</summary>
+        public TaskbarMove? Moved { get; set; }
+
+        /// <summary>上一次观察到的窗口矩形。</summary>
+        public TaskbarRect LastRect { get; set; }
+
+        /// <summary>是否已观察到过窗口矩形。</summary>
+        public bool HasLastRect { get; set; }
+
+        /// <summary>窗口矩形连续保持不变的 tick 计数（达到 <see cref="StableTickCount"/> 视为稳定）。</summary>
+        public int StableTicks { get; set; }
+
+        /// <summary>展开冷却剩余 tick 数；大于 0 时不采样、不移出。</summary>
+        public int CooldownTicks { get; set; }
+    }
 }
