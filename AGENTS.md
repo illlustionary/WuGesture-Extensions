@@ -61,10 +61,11 @@ WuGesture.Extensions/
 ├─ scripts/
 │  ├─ pack.ps1                 # 构建并打包插件为 artifacts/<id>-<version>.zip（自带 <id>/ 顶层文件夹）
 │  ├─ draft-release-notes.ps1  # 生成中文发行说明草稿到 release-notes/<标签>.md
-│  └─ tag-release.ps1          # 校验说明文件后创建附注标签并推送
+│  ├─ tag-release.ps1          # 校验说明文件后创建附注标签并推送
+│  └─ generate-catalog.ps1     # 发版 CI 从各 extension.json 与本次 zip 派生全局 artifacts/catalog.json（不入库）
 ├─ release-notes/              # 本地发行说明草稿与留档（.gitignore 忽略，不入库）
 ├─ .github/workflows/ci.yml、release.yml
-├─ artifacts/                  # 打包输出（不入库）
+├─ artifacts/                  # 打包输出（不入库；含发版派生的 catalog.json，不提交）
 └─ deps/WuGesture/             # CI 检出的宿主仓库（仅 workflow 使用，不入库）
 ```
 
@@ -74,7 +75,7 @@ WuGesture.Extensions/
 - **动作 ID 稳定性**：插件内动作 ID（如 `hide` / `show` / `toggle`）一经发布不得改名或复用；新增动作只能追加。
 - **版本**：每个插件独立语义化版本；破坏性变更升 major；`minHostVersion` 填实际接入的最低宿主版本，不得虚标。
 
-`extension.json` 必填字段：`schemaVersion`、`id`、`name`、`version`、`entryAssembly`、`entryType`、`apiVersion`、`minHostVersion`、`license`；建议填写 `author`、`description`、`homepage`。
+`extension.json` 必填字段：`schemaVersion`、`id`、`name`、`version`、`entryAssembly`、`entryType`、`apiVersion`、`minHostVersion`、`license`；建议填写 `author`、`description`、`homepage`。可选字段 `keywords` 为字符串数组（`string[]`）：逐项 trim、丢弃空串、忽略大小写去重并保留首次出现、最多保留 8 个；缺失或 `null` 视为未提供，非数组或任一元素非字符串会使清单 `manifestInvalid`；建议填 2~3 个短标签（如 `["任务栏", "自动隐藏", "Windows 10"]`）。`catalog.json` 是发版 CI 从各插件 `extension.json` 与本次 zip 派生的全局插件索引，不入库、不手改（见 §6）。
 
 ## 4. SDK 引用方式（单一来源，不使用 NuGet）
 
@@ -111,15 +112,16 @@ WuGesture.Extensions/
 - 构建：`dotnet build WuGesture.Extensions.slnx -warnaserror`；测试：`dotnet test`；格式：`dotnet format --verify-no-changes`。
 - 本地构建需并排存在宿主仓库 `..\WuGesture`（或已检出宿主到 `deps/WuGesture`）以解析 SDK 工程；CI 在插件代码 checkout 与 `setup-dotnet` 之后、`dotnet build` 之前先执行 `Check out WuGesture host (SDK)`，把宿主仓库 `illlustionary/WuGesture` 固定 tag `v1.18.0` 检出到 `deps/WuGesture`（该 tag 需宿主 `v1.18.0` 正式发行后可用）。
 - **脚本运行环境（PowerShell 7）**：仓库脚本（`scripts/*.ps1`）带 `#Requires -Version 7.0`，输出中文；统一在 PowerShell 7 下以 `pwsh -NoProfile -File scripts/<脚本>.ps1` 运行，不要再用 Windows PowerShell 5.1（`powershell.exe`），避免 UTF-8 中文乱码。CI 的 `ci.yml`/`release.yml` 步骤同样使用 `shell: pwsh`。
-- CI 按插件路径过滤；标签命名 `<短名>-v<semver>`（如 `taskbar-control-v1.0.0`）；Release 资产 `<id>-<version>.zip`。
+- CI 按插件路径过滤；标签命名 `<短名>-v<semver>`（如 `taskbar-control-v1.0.0`）；Release 资产 `<id>-<version>.zip`，并随同一 Release 上传派生的 `catalog.json`（固定资产名、仓库级唯一索引，不入库）。
 - **发行 zip 结构（新结构，自 v1.0.1 起）**：`artifacts/<id>-<version>.zip` 根目录只有一个 `<id>/` 顶层文件夹（如 `wugesture.taskbar-control/`），内含插件入口程序集 dll、`extension.json`、`README.md`，不含 `WuGesture.Extensibility.dll`（也不含任何 SDK dll）。用户**解压到 `%AppData%\WuGesture\extensions\`（便携模式 `<程序目录>\extensions\`）即可**，无需手动创建子目录。**例外**：已发布的 v1.0.0 zip 仍是旧结构（根目录直接是 dll、`extension.json`、`README.md` 三个文件，需手动解压到 `...\extensions\wugesture.taskbar-control\`）；文档中必须区分「v1.0.0 旧结构」与「v1.0.1 起新结构」。
 - **发版流程（仿宿主）**：
-  1. 更新 `extension.json` 的 `version`（语义化版本，不带 `v` 前缀），并确认本地门禁全绿：`dotnet build WuGesture.Extensions.slnx -warnaserror`、`dotnet test`、`dotnet format --verify-no-changes`、`pwsh -NoProfile -File scripts/pack.ps1 -Plugin <目录名> -Configuration Release`。
-  2. 写发行说明草稿：`pwsh -NoProfile -File scripts/draft-release-notes.ps1 -Plugin TaskbarControl -NextVersion 1.1.1`，生成本地草稿 `release-notes/<标签>.md`（标签形如 `taskbar-control-v1.1.1`；要求 `extension.json` 的 `version` 已更新为 `1.1.1`，且大于该插件上一个发行标签的版本）。
+  1. 更新 `extension.json` 的 `version`（语义化版本，不带 `v` 前缀），按需确认可选 `keywords`（`string[]`，建议 2~3 个短标签）与清单其余字段，并确认本地门禁全绿：`dotnet build WuGesture.Extensions.slnx -warnaserror`、`dotnet test`、`dotnet format --verify-no-changes`、`pwsh -NoProfile -File scripts/pack.ps1 -Plugin <目录名> -Configuration Release`。
+  2. 写发行说明草稿：`pwsh -NoProfile -File scripts/draft-release-notes.ps1 -Plugin TaskbarControl -NextVersion 1.1.2`，生成本地草稿 `release-notes/<标签>.md`（标签形如 `taskbar-control-v1.1.2`；要求 `extension.json` 的 `version` 已更新为 `1.1.2`，且大于该插件上一个发行标签的版本）。
   3. 人工改写为面向用户的说明，删除草稿 HTML 注释与「参考」区（不得残留草稿标记）。
   4. **必须把最终正文完整展示给用户审查，经用户明确确认后才能打标签推送；未经确认不得创建或推送发行标签、不得自行发行。**
-  5. 确认后运行 `pwsh -NoProfile -File scripts/tag-release.ps1 -Plugin TaskbarControl -Version 1.1.1`（可选 `-SkipPush` 只创建本地标签）。脚本校验说明文件存在且非空、不含草稿标记、`extension.json` 的 `version` 与标签一致、本地与远端均无同名标签、提示未推送提交；用 `git tag -a --cleanup=verbatim -F <说明文件>` 创建附注标签并推送。**执行前本地门禁须全绿。**
-  6. 推送标签触发 `release.yml`：从附注标签正文提取发行说明到 `RELEASE_NOTES.md`（校验非空且无草稿标记），执行构建、测试、格式检查（`Check formatting`）、打包，并用 `gh release create/edit --notes-file` 创建或更新 GitHub Release（中文说明）。
+  5. 确认后运行 `pwsh -NoProfile -File scripts/tag-release.ps1 -Plugin TaskbarControl -Version 1.1.2`（可选 `-SkipPush` 只创建本地标签）。脚本校验说明文件存在且非空、不含草稿标记、`extension.json` 的 `version` 与标签一致、本地与远端均无同名标签、提示未推送提交；用 `git tag -a --cleanup=verbatim -F <说明文件>` 创建附注标签并推送。**执行前本地门禁须全绿。**
+  6. 推送标签触发 `release.yml`：从附注标签正文提取发行说明到 `RELEASE_NOTES.md`（校验非空且无草稿标记），执行构建、测试、格式检查（`Check formatting`）、打包；随后执行 `Prepare previous catalog`（`gh api` 查 releases，跳过 draft/prerelease 与当前 tag，下载上一个已发布且含 `catalog.json` 的 Release 的该资产）与 `Generate plugin catalog`（调用 `scripts/generate-catalog.ps1` 输出 `artifacts/catalog.json`）；最后用 `gh release create/edit --notes-file` 创建或更新 GitHub Release（中文说明），同时上传 `<id>-<version>.zip` 与 `catalog.json`（`--clobber` 幂等）。
+- **插件索引 `catalog.json`（派生，不入库）**：真源为各插件 `extensions/*/extension.json`；发版 CI 计算本次 zip 的 `sha256`/`size` 并拼 `downloadUrl`（`https://github.com/<repo>/releases/download/<tag>/<zip文件名>`），其余已发布插件的这三字段沿用上一个非当前 tag、已发布且含 `catalog.json` 的 Release 中同 `id`（忽略大小写）条目；仓库内存在但既非本次发版又找不到历史索引条目的扩展必须使生成失败（不得静默漏项）；空字符串可选字段省略；条目按 `id` 升序（区分大小写）；结构 `{ "schemaVersion": 1, "plugins": [...] }`。宿主 `ExtensionStore` 只取最新非 draft/prerelease 且含名为 `catalog.json` 资产的 Release 中的单一全局文件（不是每扩展独立文件）。**禁止手改、不入库**；详见 `docs/扩展开发指南.md` §10.6。
 - **`release-notes/` 本地忽略**：`release-notes/` 被 `.gitignore` 忽略，草稿与留档只保留在本地，不要 `git add -f` 强制提交。首个已发布版本 v1.0.0 的说明已补写为本地留档 `release-notes/taskbar-control-v1.0.0.md`（不入库；其 zip 为旧结构）。
 - 许可元数据：根 `LICENSE` 为 AGPL-3.0 全文；`Directory.Build.props` 的 `PackageLicenseExpression` 为 `AGPL-3.0-only`；`extension.json` 的 `license` 为 `AGPL-3.0-only`。
 - 发版前本地门禁全绿；不得跳过警告或测试；不得绕过用户审核自行打标签或发行。

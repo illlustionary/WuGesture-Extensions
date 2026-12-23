@@ -18,9 +18,9 @@ WuGesture 的扩展 monorepo：**一个目录 = 一个插件**，每个插件独
 
 | 插件 ID | 名称 | 当前版本 | 最低宿主版本 | 许可 | 目录 |
 | --- | --- | --- | --- | --- | --- |
-| `wugesture.taskbar-control` | 任务栏控制 | 1.1.1 | 1.18.0 | AGPL-3.0-only | `extensions/TaskbarControl/` |
+| `wugesture.taskbar-control` | 任务栏控制 | 1.1.2 | 1.18.0 | AGPL-3.0-only | `extensions/TaskbarControl/` |
 
-> 任务栏控制 1.1.1 仅适用于 **Windows 10**，且需先在 Windows「设置 → 个性化 → 任务栏」中开启「自动隐藏任务栏」（插件只读检测，不修改系统设置）；进入隐藏模式后把收起状态的任务栏窗口沿贴靠边缘向外移出 2px（不裁剪窗口、不改任务栏形状），鼠标贴边、按 Win 键或打开开始菜单时自动完整显示，收起后恢复隐藏。Windows 11 默认自动隐藏任务栏已无残留白线，**无需安装本插件**，直接使用系统自带自动隐藏即可。
+> 任务栏控制 1.1.2 仅适用于 **Windows 10**，且需先在 Windows「设置 → 个性化 → 任务栏」中开启「自动隐藏任务栏」（插件只读检测，不修改系统设置）；进入隐藏模式后把收起状态的任务栏窗口沿贴靠边缘向外移出 2px（不裁剪窗口、不改任务栏形状），鼠标贴边、按 Win 键或打开开始菜单时自动完整显示，收起后恢复隐藏。Windows 11 默认自动隐藏任务栏已无残留白线，**无需安装本插件**，直接使用系统自带自动隐藏即可。
 
 各插件的功能、动作列表、系统影响与限制见对应目录的 `README.md`。
 
@@ -46,19 +46,20 @@ WuGesture.Extensions/
 ├─ scripts/
 │  ├─ pack.ps1                 # 构建并打包单个/全部插件（zip 自带 <id>/ 顶层文件夹）
 │  ├─ draft-release-notes.ps1  # 生成中文发行说明草稿到 release-notes/<标签>.md
-│  └─ tag-release.ps1          # 校验说明文件后创建附注标签并推送，触发 release.yml
+│  ├─ tag-release.ps1          # 校验说明文件后创建附注标签并推送，触发 release.yml
+│  └─ generate-catalog.ps1     # 发版 CI 从各 extension.json 与本次 zip 派生全局 artifacts/catalog.json（不入库）
 ├─ release-notes/              # 本地发行说明草稿与留档（.gitignore 忽略，不入库）
 ├─ .github/workflows/
 │  ├─ ci.yml                   # push / PR：检出宿主 SDK、构建、测试、格式检查（shell: pwsh）
-│  └─ release.yml              # 标签 *-v*：检出宿主 SDK、从标签提取发行说明、构建测试格式检查、打包并发布 GitHub Release
+│  └─ release.yml              # 标签 *-v*：检出宿主 SDK、从标签提取发行说明、构建测试格式检查、打包、派生 catalog.json 并发布 GitHub Release
 ├─ deps/WuGesture/             # CI 检出的宿主仓库（SDK 工程来源；仅 workflow 创建，不入库）
-└─ artifacts/                  # 打包输出（不入库）
+└─ artifacts/                  # 打包输出（不入库；含发版派生的 catalog.json，不提交）
 ```
 
 ## 环境要求
 
 - .NET SDK 10.0.x（Windows）
-- PowerShell 7（`pwsh`）：仓库脚本（`scripts/pack.ps1`、`draft-release-notes.ps1`、`tag-release.ps1`）带 `#Requires -Version 7.0`，统一在 PowerShell 7 下以 `pwsh -NoProfile -File scripts/<脚本>.ps1` 运行；不要再使用 Windows PowerShell 5.1（`powershell.exe`），避免 UTF-8 中文乱码。CI 的 `ci.yml`/`release.yml` 步骤使用 `shell: pwsh`。
+- PowerShell 7（`pwsh`）：仓库脚本（`scripts/pack.ps1`、`draft-release-notes.ps1`、`tag-release.ps1`、`generate-catalog.ps1`）带 `#Requires -Version 7.0`，统一在 PowerShell 7 下以 `pwsh -NoProfile -File scripts/<脚本>.ps1` 运行；不要再使用 Windows PowerShell 5.1（`powershell.exe`），避免 UTF-8 中文乱码。CI 的 `ci.yml`/`release.yml` 步骤使用 `shell: pwsh`。
 - 本地构建需要宿主仓库 `WuGesture` 与并排存在（如 `D:\Workspace\WuGesture`），用于解析 SDK 工程（见下文「SDK 引用与获取」）
 
 每个工程自行声明 `TargetFramework` 为 `net10.0-windows`（测试工程同样如此）。`Directory.Build.props` 只提供公共属性：`Nullable=enable`、`ImplicitUsings=enable`、`TreatWarningsAsErrors=true`、`AnalysisLevel=latest-recommended`、`EnableNETAnalyzers=true`、`Deterministic=true`、`PackageLicenseExpression=AGPL-3.0-only`，以及仅在 `CI=true` 时开启的 `ContinuousIntegrationBuild`；并通过 `WuGestureSdkProject` 条件属性解析宿主 SDK 工程路径。`Directory.Packages.props` 启用中央包版本管理（`ManagePackageVersionsCentrally=true`），仅固定 4 个测试包版本（`Microsoft.NET.Test.Sdk` 18.13.0、`xunit` 2.9.3、`xunit.runner.visualstudio` 4.0.2、`coverlet.collector` 10.1.1），工程里的 `PackageReference` 不写 `Version`；SDK 不再是 NuGet 包。
@@ -121,11 +122,11 @@ pwsh -NoProfile -File scripts/pack.ps1
 3. 校验构建输出目录**不包含** `WuGesture.Extensibility.dll`（SDK 由宿主在运行时提供，发现即报错退出并提示检查 `ProjectReference` 的 `<Private>false</Private>`）；
 4. 将 `<entryAssembly>`、`extension.json`、`README.md` 放入以 `<id>` 命名的顶层文件夹后再压缩，输出 `artifacts/<id>-<version>.zip`；**zip 根目录只有一个 `<id>/` 文件夹**（如 `wugesture.taskbar-control/`），不包含 SDK dll。
 
-例如：`artifacts/wugesture.taskbar-control-1.1.1.zip`（新结构，zip 根目录自带 `wugesture.taskbar-control/` 顶层文件夹）；已发布的 `artifacts/wugesture.taskbar-control-1.0.0.zip` 为旧结构例外（见下文「安装插件」）。
+例如：`artifacts/wugesture.taskbar-control-1.1.2.zip`（新结构，zip 根目录自带 `wugesture.taskbar-control/` 顶层文件夹）；已发布的 `artifacts/wugesture.taskbar-control-1.0.0.zip` 为旧结构例外（见下文「安装插件」）。
 
 ## 安装插件
 
-**新结构（自 v1.0.1 起，含 1.1.0、1.1.1；zip 自带 `<id>/` 顶层文件夹）**：
+**新结构（自 v1.0.1 起，含 1.1.0、1.1.1、1.1.2；zip 自带 `<id>/` 顶层文件夹）**：
 
 1. 获取对应版本的 `<id>-<version>.zip`（如来自 GitHub Release）。
 2. 直接把 zip 解压到扩展根目录，**无需手动创建 `<id>` 子目录**：
@@ -148,20 +149,20 @@ pwsh -NoProfile -File scripts/pack.ps1
 
 发行说明取自 Git 附注标签的标签正文，不进入提交历史；草稿与留档保留在本地 `release-notes/`（`.gitignore` 忽略，不入库，不要 `git add -f`）。
 
-1. 更新插件 `extension.json` 的 `version`（语义化版本，不带 `v` 前缀），并确认本地门禁全绿。
+1. 更新插件 `extension.json` 的 `version`（语义化版本，不带 `v` 前缀），按需确认可选 `keywords`（`string[]`，建议 2~3 个短标签）与其余清单字段，并确认本地门禁全绿。
 2. 生成草稿（要求 `extension.json` 的 `version` 已更新且大于该插件上一个发行标签的版本）：
 
    ```pwsh
-   pwsh -NoProfile -File scripts/draft-release-notes.ps1 -Plugin TaskbarControl -NextVersion 1.1.1
+   pwsh -NoProfile -File scripts/draft-release-notes.ps1 -Plugin TaskbarControl -NextVersion 1.1.2
    ```
 
-   生成中文草稿 `release-notes/taskbar-control-v1.1.1.md`（文件名即标签名）。草稿按 Conventional Commit 前缀粗略分组并附差异摘要，仅供改写。
+   生成中文草稿 `release-notes/taskbar-control-v1.1.2.md`（文件名即标签名）。草稿按 Conventional Commit 前缀粗略分组并附差异摘要，仅供改写。
 3. 人工改写为面向用户的说明，删除草稿 HTML 注释与「参考」区，不得残留草稿标记。
 4. **必须把最终正文完整展示给用户审查，经用户明确确认后才能打标签推送；未经确认不得创建或推送发行标签、不得自行发行。**
 5. 用户确认后（先确认本地门禁全绿）执行：
 
    ```pwsh
-   pwsh -NoProfile -File scripts/tag-release.ps1 -Plugin TaskbarControl -Version 1.1.1
+   pwsh -NoProfile -File scripts/tag-release.ps1 -Plugin TaskbarControl -Version 1.1.2
    ```
 
    脚本校验说明文件存在且非空、不含草稿标记、`extension.json` 版本与标签一致、本地与远端均无同名标签，并提示未推送的提交；用 `git tag -a --cleanup=verbatim -F <说明文件>` 创建附注标签并推送（`-SkipPush` 只创建本地标签，稍后手动推送）。草稿文件不会被修改或删除，继续保留在本地 `release-notes/`。
@@ -175,7 +176,10 @@ pwsh -NoProfile -File scripts/pack.ps1
   3. 从附注标签正文提取发行说明生成 `artifacts/release/RELEASE_NOTES.md`（校验标签为附注标签、正文非空且无草稿标记）；
   4. 执行构建、测试、格式检查（`Check formatting`，`dotnet format --verify-no-changes`）；
   5. 调用 `scripts/pack.ps1` 打包（zip 自带 `<id>/` 顶层文件夹）；
-  6. 用 `gh release create/edit --notes-file RELEASE_NOTES.md` 创建或更新 GitHub Release（中文说明），上传 `artifacts/<id>-<version>.zip`。
+  6. `Prepare previous catalog`：用 `gh api` 查 releases，跳过 draft/prerelease 与当前 tag，下载上一个已发布且含 `catalog.json` 的 Release 的该资产；
+  7. `Generate plugin catalog`：运行 `scripts/generate-catalog.ps1` 生成 `artifacts/catalog.json`（本次插件条目三字段由 zip 计算，其他已发布插件沿用上一份 catalog 同 `id` 条目；仓库内存在但既非本次发版又无历史索引条目的扩展会使生成失败，不得静默漏项；首次发布时索引仅含当前插件）；
+  8. 用 `gh release create/edit --notes-file RELEASE_NOTES.md` 创建或更新 GitHub Release（中文说明），上传 `artifacts/<id>-<version>.zip` 与 `artifacts/catalog.json`（`--clobber` 幂等）。
+- `catalog.json` 是发版派生的**全局插件索引**（不入库、不手改）：宿主扩展页的插件商店取最新一个非 draft/prerelease 且含该资产的 Release 并列出其中全部插件；`extension.json` 可填 `keywords`（2~3 个短标签）供商店与扩展页检索/展示。详见 `docs/扩展开发指南.md` §10.6。
 - 标签不触发 `ci.yml`，因此构建/测试/格式门禁在 `release.yml` 内单独执行；该流程同样需宿主 `v1.18.0` 正式发行后才可用。
 - 首个已发布版本 v1.0.0 的说明已补写为本地留档 `release-notes/taskbar-control-v1.0.0.md`（不入库；其 zip 为旧结构，根目录直接是文件）。
 - 动作 ID 一经发布不得改名或复用；破坏性变更升 major。

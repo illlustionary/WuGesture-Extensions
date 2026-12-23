@@ -159,20 +159,130 @@ jobs:
           "zip-path=$expected" >> $env:GITHUB_OUTPUT
           Write-Host "发行资产：$expected"
 
+      # 全局插件索引 catalog.json 是派生文件、不入库：每次发版由 generate-catalog.ps1 基于
+      # extensions/*/extension.json、本次发版 zip 与上一份 Release 的 catalog.json 重新生成，
+      # 并随 Release 一起上传（与 zip 同为发行资产）。
+      # 这里先从已发布（非 draft / prerelease、且标签不是本次标签）的 Release 资产中取回上一份 catalog.json，
+      # 以便索引沿用其他已发布插件的 downloadUrl、sha256 与 size；找不到时本次按无历史索引处理。
+      - name: Prepare previous catalog
+        id: previous-catalog
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $apiOutput = @(& gh api "repos/$env:REPOSITORY/releases?per_page=30" 2>&1)
+          if ($LASTEXITCODE -ne 0) {
+            $detail = (($apiOutput | ForEach-Object { [string]$_ }) -join "`n").Trim()
+            throw "无法获取 Release 列表（gh api 退出码 $LASTEXITCODE）：$detail"
+          }
+          $apiJson = ($apiOutput | ForEach-Object { [string]$_ }) -join "`n"
+          try {
+            $releases = @($apiJson | ConvertFrom-Json)
+          } catch {
+            throw "无法解析 Release 列表：$($_.Exception.Message)"
+          }
+
+          $previousTag = $null
+          $previousAssetName = $null
+          foreach ($release in $releases) {
+            # 跳过草稿、预发行以及本次发版标签对应的 Release，只从更早的已发布版本取上一份索引。
+            if ($release.draft -eq $true -or $release.prerelease -eq $true) {
+              continue
+            }
+            if ([string]$release.tag_name -eq $env:TAG) {
+              continue
+            }
+            $assets = @()
+            $assetsProperty = $release.PSObject.Properties['assets']
+            if ($null -ne $assetsProperty -and $null -ne $assetsProperty.Value) {
+              $assets = @($assetsProperty.Value)
+            }
+            foreach ($asset in $assets) {
+              $assetName = [string]$asset.name
+              if ([string]::Equals($assetName, 'catalog.json', [System.StringComparison]::OrdinalIgnoreCase)) {
+                $previousTag = [string]$release.tag_name
+                $previousAssetName = $assetName
+                break
+              }
+            }
+            if ($null -ne $previousTag) {
+              break
+            }
+          }
+
+          $downloadDirectory = Join-Path $env:RUNNER_TEMP 'previous-catalog'
+          if ($null -eq $previousTag) {
+            "previous-catalog-path=" >> $env:GITHUB_OUTPUT
+            Write-Host '未找到包含 catalog.json 的已发布 Release，本次按无历史插件索引生成。'
+          } else {
+            if (Test-Path -LiteralPath $downloadDirectory) {
+              Remove-Item -LiteralPath $downloadDirectory -Recurse -Force
+            }
+            New-Item -ItemType Directory -Path $downloadDirectory -Force | Out-Null
+            $downloadOutput = @(& gh release download $previousTag --repo $env:REPOSITORY --pattern $previousAssetName --dir $downloadDirectory --clobber 2>&1)
+            if ($LASTEXITCODE -ne 0) {
+              $detail = (($downloadOutput | ForEach-Object { [string]$_ }) -join "`n").Trim()
+              throw "无法从 Release「$previousTag」下载上一份插件索引「$previousAssetName」（gh release download 退出码 $LASTEXITCODE）：$detail"
+            }
+            $previousCatalogPath = Join-Path $downloadDirectory $previousAssetName
+            if (-not (Test-Path -LiteralPath $previousCatalogPath -PathType Leaf)) {
+              throw "已从 Release「$previousTag」下载，但未找到上一份插件索引文件：$previousCatalogPath"
+            }
+            "previous-catalog-path=$previousCatalogPath" >> $env:GITHUB_OUTPUT
+            Write-Host "已获取上一份插件索引：$previousCatalogPath（来自 Release「$previousTag」）"
+          }
+
+      # 生成全局插件索引 artifacts/catalog.json（派生文件，不入库），随后随 Release 上传。
+      - name: Generate plugin catalog
+        id: catalog
+        shell: pwsh
+        env:
+          PLUGIN_ID: ${{ steps.plugin.outputs.id }}
+          VERSION: ${{ steps.plugin.outputs.version }}
+          ZIP_PATH: ${{ steps.pack.outputs.zip-path }}
+          PREVIOUS_CATALOG: ${{ steps.previous-catalog.outputs.previous-catalog-path }}
+          REPOSITORY: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # generate-catalog.ps1 只调用 PowerShell 内置命令，不会自行设置 $LASTEXITCODE；
+          # 这里先初始化为 0，脚本正常返回后该值仍为 0，若脚本以 exit 非零退出则据此报错。
+          $global:LASTEXITCODE = 0
+          if ([string]::IsNullOrWhiteSpace($env:PREVIOUS_CATALOG)) {
+            & ./scripts/generate-catalog.ps1 -PluginId $env:PLUGIN_ID -Version $env:VERSION -ZipPath $env:ZIP_PATH -Repository $env:REPOSITORY -Tag $env:TAG -OutputPath artifacts/catalog.json
+          } else {
+            & ./scripts/generate-catalog.ps1 -PluginId $env:PLUGIN_ID -Version $env:VERSION -ZipPath $env:ZIP_PATH -Repository $env:REPOSITORY -Tag $env:TAG -OutputPath artifacts/catalog.json -PreviousCatalogPath $env:PREVIOUS_CATALOG
+          }
+          if ($LASTEXITCODE -ne 0) {
+            throw "scripts/generate-catalog.ps1 执行失败，退出码 $LASTEXITCODE。"
+          }
+          $catalogPath = 'artifacts/catalog.json'
+          if (-not (Test-Path -LiteralPath $catalogPath -PathType Leaf)) {
+            throw "未生成预期的插件索引：$catalogPath"
+          }
+          "catalog-path=artifacts/catalog.json" >> $env:GITHUB_OUTPUT
+          Write-Host "插件索引：$catalogPath"
+
+      # 重跑保持幂等；同时上传 zip 与插件索引 catalog.json。
       - name: Create GitHub release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
           ZIP_PATH: ${{ steps.pack.outputs.zip-path }}
+          CATALOG_PATH: ${{ steps.catalog.outputs.catalog-path }}
           NOTES_FILE: ${{ steps.notes.outputs.notes-file }}
           SHORT_NAME: ${{ steps.plugin.outputs.short-name }}
           VERSION: ${{ steps.plugin.outputs.version }}
         run: |
-          # 重跑保持幂等：向已有 Release 覆盖上传资产，并同步刷新发行说明。
+          # 重跑保持幂等：向已有 Release 覆盖上传资产（发行 zip 与插件索引 catalog.json），并同步刷新发行说明。
+          if ([string]::IsNullOrWhiteSpace($env:CATALOG_PATH)) {
+            throw '缺少插件索引路径 CATALOG_PATH，无法上传 catalog.json。'
+          }
           gh release view $env:TAG 2>$null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $env:TAG $env:ZIP_PATH --clobber
+            gh release upload $env:TAG $env:ZIP_PATH $env:CATALOG_PATH --clobber
             if ($LASTEXITCODE -ne 0) {
               throw "gh release upload 执行失败，退出码 $LASTEXITCODE。"
             }
@@ -182,7 +292,7 @@ jobs:
             }
           } else {
             $title = "$($env:SHORT_NAME) v$($env:VERSION)"
-            gh release create $env:TAG $env:ZIP_PATH --title $title --notes-file $env:NOTES_FILE
+            gh release create $env:TAG $env:ZIP_PATH $env:CATALOG_PATH --title $title --notes-file $env:NOTES_FILE
             if ($LASTEXITCODE -ne 0) {
               throw "gh release create 执行失败，退出码 $LASTEXITCODE。"
             }

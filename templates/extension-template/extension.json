@@ -5,6 +5,7 @@
   "version": "1.0.0",
   "author": "Your Name",
   "description": "WuGesture 扩展模板，提供一个示例动作。",
+  "keywords": ["示例", "模板"],
   "entryAssembly": "WuGesture.Extensions.Hello.dll",
   "entryType": "WuGesture.Extensions.Hello.HelloExtension",
   "apiVersion": 1,
