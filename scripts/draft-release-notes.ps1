@@ -13,7 +13,8 @@
      按 Conventional Commit 前缀分为「新增」「修复」「改进」；
   4. 生成草稿到 release-notes/<短名>-v<版本>.md（或 -OutputPath）。
 
-草稿仅供人工改写，不修改或提交任何文件。改写完成后须把最终正文完整交给用户审核，
+草稿仅供人工改写，不修改或提交任何文件。改写时只保留与上一版本的用户可见差异，
+精简、面向用户；改写完成后须把最终正文完整交给用户审核，
 确认无误后才能使用 scripts/tag-release.ps1 创建标签。
 本脚本需在 PowerShell 7（pwsh）下运行。
 #>
@@ -271,7 +272,7 @@ try {
 
     # 草稿标记必须与 scripts/tag-release.ps1 和 release.yml 的校验保持一致。
     $draftLines = @()
-    $draftLines += '<!-- 草稿：由 scripts/draft-release-notes.ps1 生成，仅供人工改写，请勿直接提交或发布；发布前删除本注释与末尾「参考」区，并改写为面向用户的说明。 -->'
+    $draftLines += '<!-- 草稿：由 scripts/draft-release-notes.ps1 生成，仅供人工改写，请勿直接提交或发布；改写时只保留与上一版本的用户可见差异，精简、面向用户；发布前删除本注释、提交流水与末尾「参考」区（发布前删除）。 -->'
     $draftLines += ""
     $draftLines += "# $displayName v$NextVersion 更新说明"
     $draftLines += ""
@@ -308,7 +309,7 @@ try {
     Write-Host "提交范围：$commitRange（共 $commitCount 个提交）"
     Write-Host "提醒：本脚本只写草稿，不会修改或提交任何文件；草稿保留在本地 release-notes/（已被 .gitignore 忽略，请勿 git add -f）。"
     Write-Host "后续步骤："
-    Write-Host "  1. 审核并改写 $relativeNotesPath 为面向用户的说明，删除顶部注释与末尾「参考」区。"
+    Write-Host "  1. 审核并改写 $relativeNotesPath 为面向用户的说明：只保留与上一版本的用户可见差异，精简表述，删除顶部注释、提交流水与末尾「参考」区。"
     Write-Host "  2. 把最终正文完整展示给用户审核，确认无误后才能创建并推送标签。"
     Write-Host "  3. 确认后执行：pwsh -NoProfile -File scripts/tag-release.ps1 -Plugin $Plugin -Version $NextVersion"
 } finally {

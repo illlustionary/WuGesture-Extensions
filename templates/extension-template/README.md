@@ -32,7 +32,7 @@
    - 存在 `deps/WuGesture/src/WuGesture.Extensibility/WuGesture.Extensibility.csproj` 时用它（CI 在 `setup-dotnet` 之后通过 `Check out WuGesture host (SDK)` 把宿主 `v1.18.0` 检出到 `deps/WuGesture`）；
    - 否则回退到并排宿主仓库 `..\WuGesture\src\WuGesture.Extensibility\WuGesture.Extensibility.csproj`（如 `D:\Workspace\WuGesture`）。
 
-   本地构建前需保证并排宿主仓库存在；CI 会自动检出宿主 SDK（需宿主 `v1.18.0` 正式发行后可用）。
+   本地构建前需保证并排宿主仓库存在；CI 会自动检出宿主 SDK，CI 基线固定为宿主 `v1.18.0`（仅作为 SDK 构建基线，不代表宿主目标版本）。
 
    ```pwsh
    dotnet build WuGesture.Extensions.slnx -warnaserror

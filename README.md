@@ -42,7 +42,9 @@ WuGesture.Extensions/
 ├─ tests/
 │  └─ WuGesture.Extensions.Tests/
 ├─ docs/
-│  └─ 扩展开发指南.md          # 面向开发者与 AI 代理的设计指南（含打包与发版流程）
+│  ├─ 扩展开发指南.md          # 面向开发者与 AI 代理的通用开发规范（含打包与发版流程）
+│  └─ extensions/
+│     └─ TaskbarControl.md     # TaskbarControl 专项文档（机制设计、文件职责、专项测试、验收与版本历史）
 ├─ scripts/
 │  ├─ pack.ps1                 # 构建并打包单个/全部插件（zip 自带 <id>/ 顶层文件夹）
 │  ├─ draft-release-notes.ps1  # 生成中文发行说明草稿到 release-notes/<标签>.md
@@ -87,7 +89,7 @@ WuGesture.Extensions/
 
 1. **宿主 SDK 工程（推荐）**
    - 本地：把宿主仓库克隆到本仓库同级目录 `..\WuGesture`（如 `D:\Workspace\WuGesture`），确认 `..\WuGesture\src\WuGesture.Extensibility\WuGesture.Extensibility.csproj` 存在。
-   - CI：`.github/workflows/ci.yml` 与 `release.yml` 在插件代码 checkout 与 `setup-dotnet` 之后、`dotnet build` 之前执行 `Check out WuGesture host (SDK)`，把宿主仓库 `illlustionary/WuGesture` 的固定 tag `v1.18.0` 检出到 `deps/WuGesture`（`fetch-depth: 1`）。**该 tag 需宿主 `v1.18.0` 正式发行后才可用。**
+   - CI：`.github/workflows/ci.yml` 与 `release.yml` 在插件代码 checkout 与 `setup-dotnet` 之后、`dotnet build` 之前执行 `Check out WuGesture host (SDK)`，把宿主仓库 `illlustionary/WuGesture` 的固定 tag `v1.18.0` 检出到 `deps/WuGesture`（`fetch-depth: 1`）。CI 基线固定为宿主 `v1.18.0`（仅作为 SDK 构建基线，不代表宿主目标版本）。
 2. **宿主 Release 发行包（备选）**
    - 宿主 `v1.18.0` Release 只附带 `WuGesture-v1.18.0-windows-x64.zip`（SDK 程序集随宿主发行 ZIP 提供，不再附 nupkg）。下载解压后取出 `WuGesture.Extensibility.dll`，以 `<Reference Include="WuGesture.Extensibility"><HintPath>...\WuGesture.Extensibility.dll</HintPath><Private>false</Private></Reference>` 仅作编译引用，仍不得复制到插件输出。
 
@@ -157,7 +159,7 @@ pwsh -NoProfile -File scripts/pack.ps1
    ```
 
    生成中文草稿 `release-notes/taskbar-control-v1.1.4.md`（文件名即标签名）。草稿按 Conventional Commit 前缀粗略分组并附差异摘要，仅供改写。
-3. 人工改写为面向用户的说明，删除草稿 HTML 注释与「参考」区，不得残留草稿标记。
+3. 人工改写为面向用户的中文说明：只描述相对上一版本的变更，用用户能理解的语言，尽量精简（不重复全量功能、不堆内部实现细节/常量/测试明细）；删除脚本自动生成的提交流水、草稿 HTML 注释与「参考」区，不得残留草稿标记。
 4. **必须把最终正文完整展示给用户审查，经用户明确确认后才能打标签推送；未经确认不得创建或推送发行标签、不得自行发行。**
 5. 用户确认后（先确认本地门禁全绿）执行：
 
@@ -180,13 +182,14 @@ pwsh -NoProfile -File scripts/pack.ps1
   7. `Generate plugin catalog`：运行 `scripts/generate-catalog.ps1` 生成 `artifacts/catalog.json`（本次插件条目三字段由 zip 计算，其他已发布插件沿用上一份 catalog 同 `id` 条目；仓库内存在但既非本次发版又无历史索引条目的扩展会使生成失败，不得静默漏项；首次发布时索引仅含当前插件）；
   8. 用 `gh release create/edit --notes-file RELEASE_NOTES.md` 创建或更新 GitHub Release（中文说明），上传 `artifacts/<id>-<version>.zip` 与 `artifacts/catalog.json`（`--clobber` 幂等）。
 - `catalog.json` 是发版派生的**全局插件索引**（不入库、不手改）：宿主扩展页的插件商店取最新一个非 draft/prerelease 且含该资产的 Release 并列出其中全部插件；`extension.json` 可填 `keywords`（2~3 个短标签）供商店与扩展页检索/展示。详见 `docs/扩展开发指南.md` §10.6。
-- 标签不触发 `ci.yml`，因此构建/测试/格式门禁在 `release.yml` 内单独执行；该流程同样需宿主 `v1.18.0` 正式发行后才可用。
+- 标签不触发 `ci.yml`，因此构建/测试/格式门禁在 `release.yml` 内单独执行；该流程同样先检出宿主 SDK；CI 基线固定为宿主 `v1.18.0`（仅作为 SDK 构建基线，不代表宿主目标版本）。
 - 首个已发布版本 v1.0.0 的说明已补写为本地留档 `release-notes/taskbar-control-v1.0.0.md`（不入库；其 zip 为旧结构，根目录直接是文件）。
 - 动作 ID 一经发布不得改名或复用；破坏性变更升 major。
 
 ## 相关文档
 
 - `AGENTS.md`：仓库约束（目录与命名、许可、SDK 引用方式、行为与安全、构建与发布）。
-- `docs/扩展开发指南.md`：面向开发者与 AI 代理的插件开发设计指南（契约、清单校验、动作规范、测试、打包与发布；发版流程详见 §10.4）。
+- `docs/扩展开发指南.md`：面向开发者与 AI 代理的通用插件开发规范（契约、清单校验、动作规范、测试、打包与发布；发版流程详见 §10.4）。
+- `docs/extensions/TaskbarControl.md`：TaskbarControl 专项文档（机制设计、文件职责、专项测试、Win10 手工验收与版本历史）。
 - `THIRD-PARTY-NOTICES.md`：参考项目与致谢。
 - `templates/extension-template/README.md`：新插件模板的使用步骤。
