@@ -9,13 +9,13 @@
 ## task-homie — BSD-2-Clause
 - 来源：https://github.com/ihameed/task-homie
 - 版权：Copyright (c) Imran Hameed（年份见原仓库 LICENSE）
-- 复用范围：仅借鉴自动隐藏任务栏残留像素裁剪（自动隐藏 + 窗口区域裁剪、展开时恢复）的思路，独立实现，无代码复用。未采用其注入 DLL/线程钩子的做法（违反 `AGENTS.md` 第 5 节）；未复制或改写其代码、注释与命名。
+- 复用范围：仅借鉴自动隐藏任务栏残留像素隐藏与任务栏展开/收起状态处理的思路，独立实现，无代码复用（当前 1.1.1 实现为窗口位置偏移方案：把收起状态的任务栏窗口沿贴靠边缘向外移出可见厚度像素、展开时交还 explorer；1.1.0 曾用窗口区域裁剪、已废弃）。未采用其注入 DLL/线程钩子的做法（违反 `AGENTS.md` 第 5 节）；未复制或改写其代码、注释与命名。
 - 许可全文：见原仓库根目录 `LICENSE`（https://github.com/ihameed/task-homie）
 
 ## Buttery Taskbar — MIT
 - 来源：https://github.com/CrypticButter/ButteryTaskbar
 - 版权：Copyright (c) Luis Thiam-Nye（年份见原仓库 LICENSE）
-- 复用范围：仅思路参考，无代码复用。早期版本曾借鉴「任务栏随开始菜单显示/隐藏、Win 键唤出」的交互思路；1.1.0 起不再使用 `ShowWindow(SW_HIDE)` 的同步隐藏方式，仅保留项目登记，未复制或改写其代码、注释与命名。
+- 复用范围：仅思路参考，无代码复用。早期版本曾借鉴「任务栏随开始菜单显示/隐藏、Win 键唤出」的交互思路；1.1.x 起不再使用 `ShowWindow(SW_HIDE)` 的同步隐藏方式（1.1.0 为区域裁剪、1.1.1 为窗口位置偏移），仅保留项目登记，未复制或改写其代码、注释与命名。
 - 许可全文：见原仓库根目录 `LICENSE`（https://github.com/CrypticButter/ButteryTaskbar）
 
 ## Buttery Taskbar 2 — EPL-2.0（未借鉴代码，未复制代码）

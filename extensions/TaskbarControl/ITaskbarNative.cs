@@ -10,8 +10,31 @@ namespace WuGesture.Extensions.TaskbarControl;
 internal readonly record struct TaskbarWindow(IntPtr Handle, bool IsPrimary);
 
 /// <summary>
-/// 抽象任务栏窗口的实时枚举、系统自动隐藏状态查询、收起判定与窗口区域裁剪/恢复，
-/// 便于核心逻辑脱离 Win32 做单元测试。实现均为只读查询或窗口级区域操作，不修改系统设置或注册表。
+/// 屏幕坐标系下的矩形区域（像素）：窗口矩形或显示器 <c>rcMonitor</c> 矩形。
+/// </summary>
+/// <param name="Left">左边界。</param>
+/// <param name="Top">上边界。</param>
+/// <param name="Right">右边界（不含）。</param>
+/// <param name="Bottom">下边界（不含）。</param>
+internal readonly record struct TaskbarRect(int Left, int Top, int Right, int Bottom)
+{
+    /// <summary>矩形宽度（像素）。</summary>
+    public int Width => Right - Left;
+
+    /// <summary>矩形高度（像素）。</summary>
+    public int Height => Bottom - Top;
+}
+
+/// <summary>
+/// 任务栏窗口的几何信息：窗口当前矩形与所属显示器的完整矩形（<c>rcMonitor</c>）。
+/// </summary>
+/// <param name="Window">任务栏窗口当前矩形。</param>
+/// <param name="Monitor">任务栏窗口所属显示器的完整矩形。</param>
+internal readonly record struct TaskbarBounds(TaskbarRect Window, TaskbarRect Monitor);
+
+/// <summary>
+/// 抽象任务栏窗口的实时枚举、系统自动隐藏状态只读查询、窗口几何/光标查询与窗口位置移动，
+/// 便于核心逻辑脱离 Win32 做单元测试。实现不修改系统设置或注册表，不注入、不安装钩子。
 /// </summary>
 internal interface ITaskbarNative
 {
@@ -28,22 +51,28 @@ internal interface ITaskbarNative
     bool IsAutoHideEnabled();
 
     /// <summary>
-    /// 按窗口矩形与所在显示器工作区的交集厚度判断指定任务栏窗口当前是否处于自动隐藏的「收起」状态。
+    /// 查询指定任务栏窗口当前矩形及其所属显示器的完整矩形（<c>rcMonitor</c>）。
+    /// 仅做只读查询，不移动窗口。
     /// </summary>
     /// <param name="windowHandle">任务栏窗口句柄。</param>
-    bool IsTaskbarCollapsed(IntPtr windowHandle);
+    /// <param name="bounds">成功时输出窗口矩形与所属显示器矩形。</param>
+    /// <returns>句柄有效且查询成功时返回 <see langword="true"/>；否则返回 <see langword="false"/>。</returns>
+    bool TryGetTaskbarBounds(IntPtr windowHandle, out TaskbarBounds bounds);
 
     /// <summary>
-    /// 将指定任务栏窗口的窗口区域向内裁剪，裁掉自动隐藏收起时的残留边线/白条。
-    /// 成功后区域所有权归系统，调用方无需也不得释放区域句柄。
+    /// 将指定任务栏窗口移动到屏幕坐标 (<paramref name="left"/>, <paramref name="top"/>)，
+    /// 保持窗口大小与 Z 序不变，且不激活窗口、不向窗口发送 <c>WM_WINDOWPOSCHANGING</c>
+    /// （以便 explorer 不会立即把窗口重置回原位）。
     /// </summary>
     /// <param name="windowHandle">任务栏窗口句柄。</param>
-    /// <returns>成功设置窗口区域时返回 <see langword="true"/>；窗口过小、句柄无效或系统调用失败时返回 <see langword="false"/>。</returns>
-    bool ClipTaskbar(IntPtr windowHandle);
+    /// <param name="left">目标窗口左边界（屏幕坐标）。</param>
+    /// <param name="top">目标窗口上边界（屏幕坐标）。</param>
+    /// <returns>移动成功时返回 <see langword="true"/>；否则返回 <see langword="false"/>。</returns>
+    bool MoveTaskbarWindow(IntPtr windowHandle, int left, int top);
 
     /// <summary>
-    /// 清除指定任务栏窗口的裁剪区域，恢复完整显示。
+    /// 读取当前鼠标光标的屏幕坐标（像素）。
     /// </summary>
-    /// <param name="windowHandle">任务栏窗口句柄。</param>
-    void RestoreTaskbar(IntPtr windowHandle);
+    /// <returns>光标屏幕坐标；查询失败时返回远离任何显示器范围的坐标，避免被误判为贴边。</returns>
+    (int X, int Y) GetCursorPosition();
 }

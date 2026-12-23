@@ -6,9 +6,9 @@ namespace WuGesture.Extensions.TaskbarControl;
 
 /// <summary>
 /// 基于 Win32 窗口 API 的默认 <see cref="ITaskbarNative"/> 实现。
-/// 仅使用只读枚举/状态查询与窗口级区域操作（<c>EnumWindows</c>、<c>GetClassName</c>、<c>GetWindowRect</c>、
-/// <c>MonitorFromWindow</c>、<c>GetMonitorInfoW</c>、<c>SetWindowRgn</c>、<c>CreateRectRgn</c>、<c>DeleteObject</c>、
-/// <c>SHAppBarMessage(ABM_GETSTATE)</c>），不发送可能阻塞的窗口消息、不注入 DLL、不安装钩子、
+/// 仅使用只读查询与窗口级位置调整（<c>EnumWindows</c>、<c>GetClassName</c>、<c>GetWindowRect</c>、
+/// <c>MonitorFromWindow</c>、<c>GetMonitorInfoW</c>、<c>SetWindowPos</c>、<c>GetCursorPos</c>、
+/// <c>SHAppBarMessage(ABM_GETSTATE)</c>），不注入 DLL、不安装钩子、
 /// 不写注册表/系统设置、不联网、不要求管理员权限。
 /// </summary>
 internal sealed class Win32TaskbarNative : ITaskbarNative
@@ -21,8 +21,17 @@ internal sealed class Win32TaskbarNative : ITaskbarNative
     private const ulong AbsAutoHide = 0x00000001;
     private const uint MonitorDefaultToNearest = 2;
 
-    private const int ClipInset = 2;
-    private const int CollapsedThicknessThreshold = 4;
+    private const uint SwpNoSize = 0x0001;
+    private const uint SwpNoZOrder = 0x0004;
+    private const uint SwpNoActivate = 0x0010;
+    private const uint SwpNoSendChanging = 0x0400;
+
+    // 移动任务栏窗口时保持大小与 Z 序、不激活窗口，并关闭 WM_WINDOWPOSCHANGING 通知：
+    // 缺少 SWP_NOSENDCHANGING 时 explorer 会立即把窗口重置回原位，偏移失效。
+    private const uint MoveWindowFlags = SwpNoSize | SwpNoZOrder | SwpNoActivate | SwpNoSendChanging;
+
+    // 光标查询失败时返回的坐标：落在任何显示器范围之外，不会被边缘判定命中。
+    private const int CursorQueryFailedCoordinate = int.MaxValue;
 
     private static readonly uint AppBarDataSize = (uint)Marshal.SizeOf<APPBARDATA>();
     private static readonly uint MonitorInfoSize = (uint)Marshal.SizeOf<MONITORINFO>();
@@ -57,16 +66,10 @@ internal sealed class Win32TaskbarNative : ITaskbarNative
     }
 
     /// <inheritdoc />
-    public bool IsTaskbarCollapsed(IntPtr windowHandle)
+    public bool TryGetTaskbarBounds(IntPtr windowHandle, out TaskbarBounds bounds)
     {
+        bounds = default;
         if (windowHandle == IntPtr.Zero || !GetWindowRectNative(windowHandle, out var rect))
-        {
-            return false;
-        }
-
-        var windowWidth = rect.Right - rect.Left;
-        var windowHeight = rect.Bottom - rect.Top;
-        if (windowWidth <= 0 || windowHeight <= 0)
         {
             return false;
         }
@@ -83,65 +86,37 @@ internal sealed class Win32TaskbarNative : ITaskbarNative
             return false;
         }
 
-        // 与显示器工作区求交集，取任务栏在屏幕内的可见厚度：
-        // 宽 >= 高视为水平任务栏（上/下边缘），比较交集高度；否则视为垂直任务栏（左/右边缘），比较交集宽度。
-        var workArea = monitorInfo.rcWork;
-        var visibleLeft = Math.Max(rect.Left, workArea.Left);
-        var visibleTop = Math.Max(rect.Top, workArea.Top);
-        var visibleRight = Math.Min(rect.Right, workArea.Right);
-        var visibleBottom = Math.Min(rect.Bottom, workArea.Bottom);
-        var visibleWidth = Math.Max(0, visibleRight - visibleLeft);
-        var visibleHeight = Math.Max(0, visibleBottom - visibleTop);
-        var visibleThickness = windowWidth >= windowHeight ? visibleHeight : visibleWidth;
-        return visibleThickness <= CollapsedThicknessThreshold;
-    }
-
-    /// <inheritdoc />
-    public bool ClipTaskbar(IntPtr windowHandle)
-    {
-        if (windowHandle == IntPtr.Zero || !GetWindowRectNative(windowHandle, out var rect))
-        {
-            return false;
-        }
-
-        var windowWidth = rect.Right - rect.Left;
-        var windowHeight = rect.Bottom - rect.Top;
-        if (windowWidth <= ClipInset * 2 || windowHeight <= ClipInset * 2)
-        {
-            // 窗口过小（例如 explorer 重建期间的瞬间尺寸）时跳过，避免创建无效区域。
-            return false;
-        }
-
-        var region = CreateRectRgnNative(
-            ClipInset,
-            ClipInset,
-            windowWidth - ClipInset,
-            windowHeight - ClipInset);
-        if (region == IntPtr.Zero)
-        {
-            return false;
-        }
-
-        // SetWindowRgn 成功时区域所有权归系统，之后由系统释放；失败时区域仍归调用方，必须自行 DeleteObject。
-        if (SetWindowRgnNative(windowHandle, region, true) == 0)
-        {
-            _ = DeleteObjectNative(region);
-            return false;
-        }
-
+        bounds = new TaskbarBounds(
+            new TaskbarRect(rect.Left, rect.Top, rect.Right, rect.Bottom),
+            new TaskbarRect(
+                monitorInfo.rcMonitor.Left,
+                monitorInfo.rcMonitor.Top,
+                monitorInfo.rcMonitor.Right,
+                monitorInfo.rcMonitor.Bottom));
         return true;
     }
 
     /// <inheritdoc />
-    public void RestoreTaskbar(IntPtr windowHandle)
+    public bool MoveTaskbarWindow(IntPtr windowHandle, int left, int top)
     {
         if (windowHandle == IntPtr.Zero)
         {
-            return;
+            return false;
         }
 
-        // 传入 IntPtr.Zero 清除窗口区域，窗口恢复完整矩形；原区域由系统释放。
-        _ = SetWindowRgnNative(windowHandle, IntPtr.Zero, true);
+        // 目标位置为屏幕坐标绝对值，宽高传 0 由 SWP_NOSIZE 忽略。
+        return SetWindowPosNative(windowHandle, IntPtr.Zero, left, top, 0, 0, MoveWindowFlags);
+    }
+
+    /// <inheritdoc />
+    public (int X, int Y) GetCursorPosition()
+    {
+        if (!GetCursorPosNative(out var point))
+        {
+            return (CursorQueryFailedCoordinate, CursorQueryFailedCoordinate);
+        }
+
+        return (point.X, point.Y);
     }
 
     private static bool EnumWindowsCallback(IntPtr windowHandle, IntPtr lParam)
@@ -184,6 +159,13 @@ internal sealed class Win32TaskbarNative : ITaskbarNative
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct POINT
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct MONITORINFO
     {
         public uint cbSize;
@@ -207,7 +189,7 @@ internal sealed class Win32TaskbarNative : ITaskbarNative
     // 因此每个 DllImport 都必须显式用 EntryPoint 指向对应 DLL 的真实导出函数名；
     // 漏写时运行时会按托管方法名查找（如 EnumWindowsNative）并抛出 EntryPointNotFoundException。
     // 说明：EnumWindows 的唯一回调参数是托管委托，LibraryImport 源生成器不支持直接封送委托；
-    // 同时多个函数跨 user32/gdi32/shell32 三个 DLL，统一保留 DllImport 并局部抑制 SYSLIB1054。
+    // 同时多个函数跨 user32/shell32 两个 DLL，统一保留 DllImport 并局部抑制 SYSLIB1054。
 #pragma warning disable SYSLIB1054 // 见上方说明：回调委托封送限制与跨多 DLL 的显式入口点映射，统一保留 DllImport。
     [DllImport("user32.dll", EntryPoint = "EnumWindows", ExactSpelling = true, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -222,7 +204,7 @@ internal sealed class Win32TaskbarNative : ITaskbarNative
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetWindowRectNative(IntPtr windowHandle, out RECT rect);
 
-    [DllImport("user32.dll", EntryPoint = "MonitorFromWindow", ExactSpelling = true)]
+    [DllImport("user32.dll", EntryPoint = "MonitorFromWindow", ExactSpelling = true, SetLastError = true)]
     private static extern IntPtr MonitorFromWindowNative(IntPtr windowHandle, uint flags);
 
     // user32.dll 只导出 GetMonitorInfoW / GetMonitorInfoA，显式指向 Unicode 版本并关闭后缀搜索。
@@ -230,18 +212,22 @@ internal sealed class Win32TaskbarNative : ITaskbarNative
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetMonitorInfoNative(IntPtr monitorHandle, ref MONITORINFO monitorInfo);
 
-    [DllImport("user32.dll", EntryPoint = "SetWindowRgn", ExactSpelling = true, SetLastError = true)]
-    private static extern int SetWindowRgnNative(
-        IntPtr windowHandle,
-        IntPtr regionHandle,
-        [MarshalAs(UnmanagedType.Bool)] bool redraw);
-
-    [DllImport("gdi32.dll", EntryPoint = "CreateRectRgn", ExactSpelling = true, SetLastError = true)]
-    private static extern IntPtr CreateRectRgnNative(int left, int top, int right, int bottom);
-
-    [DllImport("gdi32.dll", EntryPoint = "DeleteObject", ExactSpelling = true, SetLastError = true)]
+    // SetWindowPos 导出名无 A/W 后缀；ExactSpelling 避免按 CharSet 追加不存在的后缀。
+    [DllImport("user32.dll", EntryPoint = "SetWindowPos", ExactSpelling = true, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool DeleteObjectNative(IntPtr gdiObject);
+    private static extern bool SetWindowPosNative(
+        IntPtr windowHandle,
+        IntPtr insertAfter,
+        int x,
+        int y,
+        int cx,
+        int cy,
+        uint flags);
+
+    // GetCursorPos 导出名无 A/W 后缀；返回当前光标屏幕坐标。
+    [DllImport("user32.dll", EntryPoint = "GetCursorPos", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetCursorPosNative(out POINT point);
 
     // shell32.dll 的 SHAppBarMessage 导出名无 A/W 后缀；ABM_GETSTATE 仅只读查询任务栏自动隐藏状态。
     [DllImport("shell32.dll", EntryPoint = "SHAppBarMessage", ExactSpelling = true, SetLastError = true)]

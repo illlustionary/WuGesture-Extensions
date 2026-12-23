@@ -8,7 +8,7 @@
 - 本仓库是 WuGesture 的扩展 monorepo：**一个目录 = 一个插件**，从设计上支持多个插件并存，各自构建、各自发版。
 - 宿主仓库负责：契约 SDK（`WuGesture.Extensibility`）、扩展加载器、扩展管理页、文档。
 - 本仓库不修改宿主代码；需要新的契约能力时，先向宿主仓库提 Issue/PR，再升级 SDK 版本。
-- 首个插件：`extensions/TaskbarControl/`，插件 ID `wugesture.taskbar-control`，负责「隐藏任务栏（Windows 10 自动隐藏任务栏残留边线裁剪）/ 显示任务栏 / 切换」。仅适用于 Windows 10 且需先在系统设置开启「自动隐藏任务栏」（插件只读检测、不修改系统设置）；Windows 11 无需安装。
+- 首个插件：`extensions/TaskbarControl/`，插件 ID `wugesture.taskbar-control`，负责「隐藏任务栏（Windows 10 自动隐藏任务栏残留边线隐藏：把收起状态的任务栏窗口沿贴靠屏幕边缘向外移出可见厚度像素，不裁剪窗口）/ 显示任务栏 / 切换」。仅适用于 Windows 10 且需先在系统设置开启「自动隐藏任务栏」（插件只读检测、不修改系统设置）；Windows 11 无需安装。
 
 ## 2. 许可与版权（硬约束）
 
@@ -100,7 +100,7 @@ WuGesture.Extensions/
 ## 5. 行为与安全
 
 - 本仓库插件在宿主进程内以**完全信任**方式运行；不得执行远程下载的代码，不得联网上报数据，不得静默修改注册表/系统设置。
-- **系统状态修改必须可逆**：实现 `IDisposable`，在宿主退出、插件被禁用或重载时恢复原状（例如清除任务栏窗口区域裁剪、重新显示任务栏、还原工作区）。
+- **系统状态修改必须可逆**：实现 `IDisposable`，在宿主退出、插件被禁用或重载时恢复原状（例如把移出屏幕的任务栏窗口移回原位、重新显示任务栏、还原工作区）。
 - 不要求管理员权限，除非功能必需，并在 `extension.json` / README 中声明。
 - 动作入口内可用 `try/catch` 做清理与记录，但**必须重新抛出异常**（`throw;`），由宿主 `ExtensionManager.TryExecute` 捕获、记录日志（`extension-execute-failed`）并转为失败结果（`success=false`，错误信息取 `GetBaseException().Message`）；业务失败（例如找不到目标窗口）同样以抛异常表达（可用 `InvalidOperationException`），不得用返回值静默失败；`Dispose()` 仍不得抛异常，恢复逻辑内部自行 `try/catch` 后仅 `Debug.WriteLine`；长耗时操作不得阻塞宿主 UI 线程。
 - 动作可能由手势、边缘操作或宿主扩展页手动执行（`invoke-extension-action`）；手动执行时 `ExtensionActionContext.TargetWindow` 为 `IntPtr.Zero`，`CursorX/CursorY` 为当前光标坐标；动作必须容忍无目标窗口、可重复调用且幂等，不得依赖手势上下文；系统状态恢复仍由 `Dispose` 负责。`ShowToast` 在 v1 三条入口（手势、边缘操作、扩展页手动执行）均由宿主传 `null`，字段保留给后续版本；动作不应依赖它做失败反馈或成功提示。
@@ -115,10 +115,10 @@ WuGesture.Extensions/
 - **发行 zip 结构（新结构，自 v1.0.1 起）**：`artifacts/<id>-<version>.zip` 根目录只有一个 `<id>/` 顶层文件夹（如 `wugesture.taskbar-control/`），内含插件入口程序集 dll、`extension.json`、`README.md`，不含 `WuGesture.Extensibility.dll`（也不含任何 SDK dll）。用户**解压到 `%AppData%\WuGesture\extensions\`（便携模式 `<程序目录>\extensions\`）即可**，无需手动创建子目录。**例外**：已发布的 v1.0.0 zip 仍是旧结构（根目录直接是 dll、`extension.json`、`README.md` 三个文件，需手动解压到 `...\extensions\wugesture.taskbar-control\`）；文档中必须区分「v1.0.0 旧结构」与「v1.0.1 起新结构」。
 - **发版流程（仿宿主）**：
   1. 更新 `extension.json` 的 `version`（语义化版本，不带 `v` 前缀），并确认本地门禁全绿：`dotnet build WuGesture.Extensions.slnx -warnaserror`、`dotnet test`、`dotnet format --verify-no-changes`、`pwsh -NoProfile -File scripts/pack.ps1 -Plugin <目录名> -Configuration Release`。
-  2. 写发行说明草稿：`pwsh -NoProfile -File scripts/draft-release-notes.ps1 -Plugin TaskbarControl -NextVersion 1.1.0`，生成本地草稿 `release-notes/<标签>.md`（标签形如 `taskbar-control-v1.1.0`；要求 `extension.json` 的 `version` 已更新为 `1.1.0`，且大于该插件上一个发行标签的版本）。
+  2. 写发行说明草稿：`pwsh -NoProfile -File scripts/draft-release-notes.ps1 -Plugin TaskbarControl -NextVersion 1.1.1`，生成本地草稿 `release-notes/<标签>.md`（标签形如 `taskbar-control-v1.1.1`；要求 `extension.json` 的 `version` 已更新为 `1.1.1`，且大于该插件上一个发行标签的版本）。
   3. 人工改写为面向用户的说明，删除草稿 HTML 注释与「参考」区（不得残留草稿标记）。
   4. **必须把最终正文完整展示给用户审查，经用户明确确认后才能打标签推送；未经确认不得创建或推送发行标签、不得自行发行。**
-  5. 确认后运行 `pwsh -NoProfile -File scripts/tag-release.ps1 -Plugin TaskbarControl -Version 1.1.0`（可选 `-SkipPush` 只创建本地标签）。脚本校验说明文件存在且非空、不含草稿标记、`extension.json` 的 `version` 与标签一致、本地与远端均无同名标签、提示未推送提交；用 `git tag -a --cleanup=verbatim -F <说明文件>` 创建附注标签并推送。**执行前本地门禁须全绿。**
+  5. 确认后运行 `pwsh -NoProfile -File scripts/tag-release.ps1 -Plugin TaskbarControl -Version 1.1.1`（可选 `-SkipPush` 只创建本地标签）。脚本校验说明文件存在且非空、不含草稿标记、`extension.json` 的 `version` 与标签一致、本地与远端均无同名标签、提示未推送提交；用 `git tag -a --cleanup=verbatim -F <说明文件>` 创建附注标签并推送。**执行前本地门禁须全绿。**
   6. 推送标签触发 `release.yml`：从附注标签正文提取发行说明到 `RELEASE_NOTES.md`（校验非空且无草稿标记），执行构建、测试、格式检查（`Check formatting`）、打包，并用 `gh release create/edit --notes-file` 创建或更新 GitHub Release（中文说明）。
 - **`release-notes/` 本地忽略**：`release-notes/` 被 `.gitignore` 忽略，草稿与留档只保留在本地，不要 `git add -f` 强制提交。首个已发布版本 v1.0.0 的说明已补写为本地留档 `release-notes/taskbar-control-v1.0.0.md`（不入库；其 zip 为旧结构）。
 - 许可元数据：根 `LICENSE` 为 AGPL-3.0 全文；`Directory.Build.props` 的 `PackageLicenseExpression` 为 `AGPL-3.0-only`；`extension.json` 的 `license` 为 `AGPL-3.0-only`。
@@ -148,7 +148,7 @@ WuGesture.Extensions/
 | 项目                                                                                    | 许可           | 借鉴范围                        | 是否可复制代码                                       |
 | ------------------------------------------------------------------------------------- | ------------ | --------------------------- | ---------------------------------------------- |
 | [task-homie](https://github.com/ihameed/task-homie)（Imran Hameed，C++）                 | BSD-2-Clause | 完全隐藏自动隐藏任务栏及其残留像素、禁用贴边唤出的思路 | 可（与 AGPL-3.0-only 兼容），须保留 BSD 版权声明与免责声明并登记     |
-| [Buttery Taskbar](https://github.com/CrypticButter/ButteryTaskbar)（Luis Thiam-Nye，C#） | MIT          | 任务栏随开始菜单显示/隐藏、Win 键唤出的交互思路（1.1.0 起仅保留登记） | 可（MIT 与 AGPL-3.0-only 兼容），须保留 MIT 声明并登记          |
+| [Buttery Taskbar](https://github.com/CrypticButter/ButteryTaskbar)（Luis Thiam-Nye，C#） | MIT          | 任务栏随开始菜单显示/隐藏、Win 键唤出的交互思路（1.1.x 起仅保留登记） | 可（MIT 与 AGPL-3.0-only 兼容），须保留 MIT 声明并登记          |
 | [Buttery Taskbar 2](https://github.com/LuisThiamNye/ButteryTaskbar2)（Jai）             | EPL-2.0      | 仅借鉴行为与产品思路                  | **否**（EPL-2.0 与 AGPL/GPL 系许可不兼容，禁止复制代码、注释与命名） |
 
 ### `THIRD-PARTY-NOTICES.md` 模板

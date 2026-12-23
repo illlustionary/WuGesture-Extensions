@@ -18,9 +18,9 @@ WuGesture 的扩展 monorepo：**一个目录 = 一个插件**，每个插件独
 
 | 插件 ID | 名称 | 当前版本 | 最低宿主版本 | 许可 | 目录 |
 | --- | --- | --- | --- | --- | --- |
-| `wugesture.taskbar-control` | 任务栏控制 | 1.1.0 | 1.18.0 | AGPL-3.0-only | `extensions/TaskbarControl/` |
+| `wugesture.taskbar-control` | 任务栏控制 | 1.1.1 | 1.18.0 | AGPL-3.0-only | `extensions/TaskbarControl/` |
 
-> 任务栏控制 1.1.0 仅适用于 **Windows 10**，且需先在 Windows「设置 → 个性化 → 任务栏」中开启「自动隐藏任务栏」（插件只读检测，不修改系统设置）；Windows 11 默认自动隐藏任务栏已无残留白线，**无需安装本插件**，直接使用系统自带自动隐藏即可。
+> 任务栏控制 1.1.1 仅适用于 **Windows 10**，且需先在 Windows「设置 → 个性化 → 任务栏」中开启「自动隐藏任务栏」（插件只读检测，不修改系统设置）；进入隐藏模式后把收起状态的任务栏窗口沿贴靠边缘向外移出 2px（不裁剪窗口、不改任务栏形状），鼠标贴边、按 Win 键或打开开始菜单时自动完整显示，收起后恢复隐藏。Windows 11 默认自动隐藏任务栏已无残留白线，**无需安装本插件**，直接使用系统自带自动隐藏即可。
 
 各插件的功能、动作列表、系统影响与限制见对应目录的 `README.md`。
 
@@ -121,11 +121,11 @@ pwsh -NoProfile -File scripts/pack.ps1
 3. 校验构建输出目录**不包含** `WuGesture.Extensibility.dll`（SDK 由宿主在运行时提供，发现即报错退出并提示检查 `ProjectReference` 的 `<Private>false</Private>`）；
 4. 将 `<entryAssembly>`、`extension.json`、`README.md` 放入以 `<id>` 命名的顶层文件夹后再压缩，输出 `artifacts/<id>-<version>.zip`；**zip 根目录只有一个 `<id>/` 文件夹**（如 `wugesture.taskbar-control/`），不包含 SDK dll。
 
-例如：`artifacts/wugesture.taskbar-control-1.1.0.zip`（新结构，zip 根目录自带 `wugesture.taskbar-control/` 顶层文件夹）；已发布的 `artifacts/wugesture.taskbar-control-1.0.0.zip` 为旧结构例外（见下文「安装插件」）。
+例如：`artifacts/wugesture.taskbar-control-1.1.1.zip`（新结构，zip 根目录自带 `wugesture.taskbar-control/` 顶层文件夹）；已发布的 `artifacts/wugesture.taskbar-control-1.0.0.zip` 为旧结构例外（见下文「安装插件」）。
 
 ## 安装插件
 
-**新结构（自 v1.0.1 起，含 1.1.0；zip 自带 `<id>/` 顶层文件夹）**：
+**新结构（自 v1.0.1 起，含 1.1.0、1.1.1；zip 自带 `<id>/` 顶层文件夹）**：
 
 1. 获取对应版本的 `<id>-<version>.zip`（如来自 GitHub Release）。
 2. 直接把 zip 解压到扩展根目录，**无需手动创建 `<id>` 子目录**：
@@ -152,16 +152,16 @@ pwsh -NoProfile -File scripts/pack.ps1
 2. 生成草稿（要求 `extension.json` 的 `version` 已更新且大于该插件上一个发行标签的版本）：
 
    ```pwsh
-   pwsh -NoProfile -File scripts/draft-release-notes.ps1 -Plugin TaskbarControl -NextVersion 1.1.0
+   pwsh -NoProfile -File scripts/draft-release-notes.ps1 -Plugin TaskbarControl -NextVersion 1.1.1
    ```
 
-   生成中文草稿 `release-notes/taskbar-control-v1.1.0.md`（文件名即标签名）。草稿按 Conventional Commit 前缀粗略分组并附差异摘要，仅供改写。
+   生成中文草稿 `release-notes/taskbar-control-v1.1.1.md`（文件名即标签名）。草稿按 Conventional Commit 前缀粗略分组并附差异摘要，仅供改写。
 3. 人工改写为面向用户的说明，删除草稿 HTML 注释与「参考」区，不得残留草稿标记。
 4. **必须把最终正文完整展示给用户审查，经用户明确确认后才能打标签推送；未经确认不得创建或推送发行标签、不得自行发行。**
 5. 用户确认后（先确认本地门禁全绿）执行：
 
    ```pwsh
-   pwsh -NoProfile -File scripts/tag-release.ps1 -Plugin TaskbarControl -Version 1.1.0
+   pwsh -NoProfile -File scripts/tag-release.ps1 -Plugin TaskbarControl -Version 1.1.1
    ```
 
    脚本校验说明文件存在且非空、不含草稿标记、`extension.json` 版本与标签一致、本地与远端均无同名标签，并提示未推送的提交；用 `git tag -a --cleanup=verbatim -F <说明文件>` 创建附注标签并推送（`-SkipPush` 只创建本地标签，稍后手动推送）。草稿文件不会被修改或删除，继续保留在本地 `release-notes/`。

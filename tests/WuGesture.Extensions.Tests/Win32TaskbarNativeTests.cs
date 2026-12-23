@@ -9,10 +9,10 @@ namespace WuGesture.Extensions.Tests;
 
 /// <summary>
 /// 默认 Win32 原生实现的回归测试：校验 <see cref="Win32TaskbarNative"/> 的所有 <c>DllImport</c>
-/// 入口点在各自声明的 DLL（user32.dll / gdi32.dll / shell32.dll）中真实存在且映射正确，
-/// 并冒烟验证真实只读调用（枚举、自动隐藏状态查询、收起判定）可正常工作且不抛异常，
+/// 入口点在各自声明的 DLL（user32.dll / shell32.dll）中真实存在且映射正确，
+/// 并冒烟验证真实只读调用（枚举、自动隐藏状态查询、光标查询、窗口/显示器矩形查询）可正常工作且不抛异常，
 /// 防止入口点名写错（例如仅带 <c>Native</c> 后缀的托管方法名）在运行时才以
-/// <see cref="EntryPointNotFoundException"/> 暴露。
+/// <see cref="EntryPointNotFoundException"/> 暴露。测试只读，不移动任何真实任务栏窗口。
 /// </summary>
 public sealed class Win32TaskbarNativeTests
 {
@@ -23,9 +23,8 @@ public sealed class Win32TaskbarNativeTests
         ("GetWindowRectNative", "user32.dll", "GetWindowRect"),
         ("MonitorFromWindowNative", "user32.dll", "MonitorFromWindow"),
         ("GetMonitorInfoNative", "user32.dll", "GetMonitorInfoW"),
-        ("SetWindowRgnNative", "user32.dll", "SetWindowRgn"),
-        ("CreateRectRgnNative", "gdi32.dll", "CreateRectRgn"),
-        ("DeleteObjectNative", "gdi32.dll", "DeleteObject"),
+        ("SetWindowPosNative", "user32.dll", "SetWindowPos"),
+        ("GetCursorPosNative", "user32.dll", "GetCursorPos"),
         ("SHAppBarMessageNative", "shell32.dll", "SHAppBarMessage"),
     ];
 
@@ -73,6 +72,12 @@ public sealed class Win32TaskbarNativeTests
                     $"{method.Name} 声明在 {attribute.Value}，预期为 {expected.DllName}。");
                 Assert.Equal(expected.ExportName, resolved);
             }
+
+            // 关键导出显式列出，确保新方案依赖的窗口移动与光标查询入口不会漏测。
+            foreach (var exportName in new[] { "SetWindowPos", "GetCursorPos", "GetMonitorInfoW", "GetClassNameW" })
+            {
+                Assert.Contains(ExpectedImports, import => string.Equals(import.ExportName, exportName, StringComparison.Ordinal));
+            }
         }
         finally
         {
@@ -86,7 +91,7 @@ public sealed class Win32TaskbarNativeTests
     [Fact]
     public void FindTaskbarWindowsReturnsNonNullListWithoutThrowing()
     {
-        // 只读取并枚举任务栏窗口，不调用 ClipTaskbar/RestoreTaskbar，避免影响运行测试的桌面环境。
+        // 只读取并枚举任务栏窗口，不调用 MoveTaskbarWindow，避免影响运行测试的桌面环境。
         var native = new Win32TaskbarNative();
         IReadOnlyList<TaskbarWindow>? windows = null;
 
@@ -111,16 +116,34 @@ public sealed class Win32TaskbarNativeTests
     }
 
     [Fact]
-    public void IsTaskbarCollapsedForDiscoveredWindowsDoesNotThrow()
+    public void GetCursorPositionDoesNotThrow()
     {
-        // 仅对真实找到的任务栏窗口做只读几何判定；没有任务栏窗口（如无桌面会话）时直接通过。
+        // 只读查询当前光标位置；不断言具体坐标，避免受 CI / 桌面环境影响。
+        var native = new Win32TaskbarNative();
+        (int X, int Y)? position = null;
+
+        var exception = Record.Exception(() => position = native.GetCursorPosition());
+
+        Assert.Null(exception);
+        Assert.NotNull(position);
+    }
+
+    [Fact]
+    public void TryGetTaskbarBoundsForDiscoveredWindowsReturnsTrueWithNonZeroRectangle()
+    {
+        // 仅对真实找到的任务栏窗口做只读矩形查询；没有任务栏窗口（如无桌面会话）时直接通过。
         var native = new Win32TaskbarNative();
         var windows = native.FindTaskbarWindows();
 
         foreach (var window in windows)
         {
-            var exception = Record.Exception(() => _ = native.IsTaskbarCollapsed(window.Handle));
-            Assert.Null(exception);
+            var found = native.TryGetTaskbarBounds(window.Handle, out var bounds);
+
+            Assert.True(found, $"无法查询任务栏窗口 0x{window.Handle.ToInt64():X} 的矩形。");
+            Assert.True(bounds.Window.Right > bounds.Window.Left, $"任务栏窗口 0x{window.Handle.ToInt64():X} 宽度应为正。");
+            Assert.True(bounds.Window.Bottom > bounds.Window.Top, $"任务栏窗口 0x{window.Handle.ToInt64():X} 高度应为正。");
+            Assert.True(bounds.Monitor.Right > bounds.Monitor.Left, $"显示器矩形宽度应为正：{bounds.Monitor}。");
+            Assert.True(bounds.Monitor.Bottom > bounds.Monitor.Top, $"显示器矩形高度应为正：{bounds.Monitor}。");
         }
     }
 
