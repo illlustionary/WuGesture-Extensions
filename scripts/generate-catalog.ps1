@@ -19,7 +19,7 @@ catalog.json 是派生文件，不入库，由 release 工作流上传为 Releas
 本次发版的插件 id（例如 wugesture.taskbar-control）。
 
 .PARAMETER Version
-本次发版的版本号，必须与对应清单的 version 完全相等（例如 1.1.2）。
+本次发版的版本号，必须与对应清单的 version 完全相等（例如 1.1.3）。
 
 .PARAMETER ZipPath
 本次发版的 zip 路径（必须存在且非空），用于计算 size 与 sha256。
@@ -28,7 +28,7 @@ catalog.json 是派生文件，不入库，由 release 工作流上传为 Releas
 GitHub 仓库，形如 owner/repo（例如 illlustionary/WuGesture-Extensions）。
 
 .PARAMETER Tag
-本次发版的标签（例如 taskbar-control-v1.1.2），用于拼接 downloadUrl。
+本次发版的标签（例如 taskbar-control-v1.1.3），用于拼接 downloadUrl。
 
 .PARAMETER OutputPath
 输出 JSON 路径（例如 artifacts/catalog.json），父目录不存在时自动创建。
@@ -40,10 +40,10 @@ GitHub 仓库，形如 owner/repo（例如 illlustionary/WuGesture-Extensions）
 扩展目录路径，默认使用仓库根目录下的 extensions。
 
 .EXAMPLE
-./scripts/generate-catalog.ps1 -PluginId wugesture.taskbar-control -Version 1.1.2 -ZipPath artifacts/wugesture.taskbar-control-1.1.2.zip -Repository illlustionary/WuGesture-Extensions -Tag taskbar-control-v1.1.2 -OutputPath artifacts/catalog.json
+./scripts/generate-catalog.ps1 -PluginId wugesture.taskbar-control -Version 1.1.3 -ZipPath artifacts/wugesture.taskbar-control-1.1.3.zip -Repository illlustionary/WuGesture-Extensions -Tag taskbar-control-v1.1.3 -OutputPath artifacts/catalog.json
 
 .EXAMPLE
-./scripts/generate-catalog.ps1 -PluginId wugesture.taskbar-control -Version 1.1.2 -ZipPath artifacts/wugesture.taskbar-control-1.1.2.zip -Repository illlustionary/WuGesture-Extensions -Tag taskbar-control-v1.1.2 -OutputPath artifacts/catalog.json -PreviousCatalogPath artifacts/previous-catalog.json
+./scripts/generate-catalog.ps1 -PluginId wugesture.taskbar-control -Version 1.1.3 -ZipPath artifacts/wugesture.taskbar-control-1.1.3.zip -Repository illlustionary/WuGesture-Extensions -Tag taskbar-control-v1.1.3 -OutputPath artifacts/catalog.json -PreviousCatalogPath artifacts/previous-catalog.json
 #>
 [CmdletBinding()]
 param(

@@ -473,29 +473,16 @@ public sealed class TaskbarControllerTests
     }
 
     [Fact]
-    public void GetActionsExposesStableIdsDisplayNamesAndChineseDescriptions()
+    public void GetActionsExposesStableIdsDisplayNamesAndNullDescriptions()
     {
         var native = new FakeTaskbarNative();
         using var extension = new TaskbarExtension(new TaskbarController(native, LongPollIntervalMs));
 
         var actions = extension.GetActions().ToArray();
-        var descriptions = actions.ToDictionary(action => action.Id, action => action.Description);
 
         Assert.Equal(ExpectedActionIds, actions.Select(action => action.Id).ToArray());
         Assert.Equal(ExpectedActionDisplayNames, actions.Select(action => action.DisplayName).ToArray());
-        Assert.All(actions, action => Assert.False(string.IsNullOrWhiteSpace(action.Description)));
-
-        var hideDescription = Assert.IsType<string>(descriptions["hide"]);
-        var showDescription = Assert.IsType<string>(descriptions["show"]);
-        var toggleDescription = Assert.IsType<string>(descriptions["toggle"]);
-        Assert.Contains("自动隐藏", hideDescription, StringComparison.Ordinal);
-        Assert.Contains("2 像素", hideDescription, StringComparison.Ordinal);
-        Assert.Contains("Win 键", hideDescription, StringComparison.Ordinal);
-        Assert.Contains("开始菜单", hideDescription, StringComparison.Ordinal);
-        Assert.Contains("隐藏模式", showDescription, StringComparison.Ordinal);
-        Assert.Contains("移回原位", showDescription, StringComparison.Ordinal);
-        Assert.Contains("自动隐藏", toggleDescription, StringComparison.Ordinal);
-        Assert.Contains("隐藏模式", toggleDescription, StringComparison.Ordinal);
+        Assert.All(actions, action => Assert.Null(action.Description));
     }
 
     [Fact]

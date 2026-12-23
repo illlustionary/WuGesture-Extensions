@@ -45,19 +45,16 @@ public sealed class TaskbarExtension : IWuGestureExtension, IDisposable
             new TaskbarAction(
                 "hide",
                 "隐藏任务栏",
-                "进入任务栏隐藏模式：仅适用于 Windows 10，且需先在系统设置中开启“自动隐藏任务栏”。隐藏期间将收起的任务栏窗口向屏幕外移出 2 像素以隐藏残留边线；鼠标移到任务栏所在屏幕边缘、按 Win 键或打开开始菜单时自动完整显示，收起后再次恢复隐藏。",
                 _controller,
                 static controller => controller.Hide()),
             new TaskbarAction(
                 "show",
                 "显示任务栏",
-                "退出任务栏隐藏模式并停止监视，将仍处于移出位置的任务栏窗口移回原位恢复完整显示；已自行展开或位置已变化的任务栏不做移动。未处于隐藏模式时重复执行同样成功（幂等）。",
                 _controller,
                 static controller => controller.Show()),
             new TaskbarAction(
                 "toggle",
                 "切换任务栏",
-                "切换任务栏隐藏模式：处于隐藏模式时显示任务栏，否则进入隐藏模式（需 Windows 10 且已开启系统任务栏自动隐藏）；退出隐藏模式时始终成功。",
                 _controller,
                 static controller => controller.Toggle()),
         ];
@@ -84,7 +81,6 @@ public sealed class TaskbarExtension : IWuGestureExtension, IDisposable
         public TaskbarAction(
             string id,
             string displayName,
-            string description,
             TaskbarController controller,
             Func<TaskbarController, TaskbarOperationResult> operation)
         {
@@ -92,14 +88,13 @@ public sealed class TaskbarExtension : IWuGestureExtension, IDisposable
             _operation = operation;
             Id = id;
             DisplayName = displayName;
-            Description = description;
         }
 
         public string Id { get; }
 
         public string DisplayName { get; }
 
-        public string? Description { get; }
+        public string? Description => null;
 
         /// <summary>
         /// 执行任务栏操作。业务失败或原生调用异常通过抛出异常表达，由宿主
