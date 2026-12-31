@@ -10,7 +10,7 @@ namespace WuGesture.Extensions.TaskbarControl;
 internal readonly record struct TaskbarWindow(IntPtr Handle, bool IsPrimary);
 
 /// <summary>
-/// 屏幕坐标系下的矩形区域（像素）：窗口矩形或显示器 <c>rcMonitor</c> 矩形。
+/// 屏幕坐标系下的矩形区域（像素）：窗口矩形、显示器 <c>rcMonitor</c> 矩形或窗口相对坐标的裁剪区域。
 /// </summary>
 /// <param name="Left">左边界。</param>
 /// <param name="Top">上边界。</param>
@@ -33,7 +33,7 @@ internal readonly record struct TaskbarRect(int Left, int Top, int Right, int Bo
 internal readonly record struct TaskbarBounds(TaskbarRect Window, TaskbarRect Monitor);
 
 /// <summary>
-/// 抽象任务栏窗口的实时枚举、系统自动隐藏状态只读查询、窗口几何/光标查询与窗口位置移动，
+/// 抽象任务栏窗口的实时枚举、系统自动隐藏状态只读查询、窗口几何/光标查询与窗口区域裁剪控制，
 /// 便于核心逻辑脱离 Win32 做单元测试。实现不修改系统设置或注册表，不注入、不安装钩子。
 /// </summary>
 internal interface ITaskbarNative
@@ -43,6 +43,16 @@ internal interface ITaskbarNative
     /// 实现不得缓存句柄，以便 explorer 重启后仍能发现新窗口。
     /// </summary>
     IReadOnlyList<TaskbarWindow> FindTaskbarWindows();
+
+    /// <summary>
+    /// 直接校验指定句柄当前是否仍为任务栏顶层窗口（<c>Shell_TrayWnd</c> / <c>Shell_SecondaryTrayWnd</c>）。
+    /// 用于兜底 <c>EnumWindows</c> 暂时枚举不到已知任务栏窗口的情况（例如 Windows 10 打开开始菜单期间），
+    /// 避免误判窗口已消失而丢弃状态与已设置的裁剪区域。
+    /// </summary>
+    /// <param name="windowHandle">待校验的窗口句柄。</param>
+    /// <param name="window">有效时输出对应的任务栏窗口描述。</param>
+    /// <returns>句柄有效且类名匹配主/副任务栏时返回 <see langword="true"/>；否则返回 <see langword="false"/>。</returns>
+    bool TryGetTaskbarWindow(IntPtr windowHandle, out TaskbarWindow window);
 
     /// <summary>
     /// 只读查询系统当前是否开启 Windows「自动隐藏任务栏」（<c>SHAppBarMessage(ABM_GETSTATE)</c> 含 <c>ABS_AUTOHIDE</c>）。
@@ -60,15 +70,31 @@ internal interface ITaskbarNative
     bool TryGetTaskbarBounds(IntPtr windowHandle, out TaskbarBounds bounds);
 
     /// <summary>
-    /// 将指定任务栏窗口移动到屏幕坐标 (<paramref name="left"/>, <paramref name="top"/>)，
-    /// 保持窗口大小与 Z 序不变，且不激活窗口、不向窗口发送 <c>WM_WINDOWPOSCHANGING</c>
-    /// （以便 explorer 不会立即把窗口重置回原位）。
+    /// 设置或清除指定任务栏窗口的裁剪区域（<c>SetWindowRgn</c>）。
+    /// 区域使用窗口相对坐标；传入 <see langword="null"/> 时清除区域、完整显示窗口。
+    /// 不改变窗口位置、宽高与可见性（窗口始终保持可见），explorer 仍可自由移动该窗口。
     /// </summary>
     /// <param name="windowHandle">任务栏窗口句柄。</param>
-    /// <param name="left">目标窗口左边界（屏幕坐标）。</param>
-    /// <param name="top">目标窗口上边界（屏幕坐标）。</param>
-    /// <returns>移动成功时返回 <see langword="true"/>；否则返回 <see langword="false"/>。</returns>
-    bool MoveTaskbarWindow(IntPtr windowHandle, int left, int top);
+    /// <param name="region">窗口相对坐标的裁剪区域；<see langword="null"/> 表示清除区域。</param>
+    /// <returns>设置成功时返回 <see langword="true"/>；否则返回 <see langword="false"/>。</returns>
+    bool SetTaskbarWindowRegion(IntPtr windowHandle, TaskbarRect? region);
+
+    /// <summary>
+    /// 只读检查指定任务栏窗口当前是否已应用与 <paramref name="region"/> 完全一致的裁剪区域
+    /// （<c>GetWindowRgn</c> + <c>GetRgnBox</c>），用于发现 explorer 自行重置或清除区域后补设。
+    /// </summary>
+    /// <param name="windowHandle">任务栏窗口句柄。</param>
+    /// <param name="region">期望的窗口相对坐标裁剪区域。</param>
+    /// <returns>当前区域存在且包围盒与期望区域完全一致时返回 <see langword="true"/>。</returns>
+    bool IsTaskbarWindowRegionApplied(IntPtr windowHandle, TaskbarRect region);
+
+    /// <summary>
+    /// 只读查询 Windows 徽标键（左/右 Win）当前是否处于按下状态，或自上次查询以来是否被按过
+    /// （<c>GetAsyncKeyState</c> 的最高位与最低位），用于在 explorer 滑出任务栏前提前清除裁剪区域；
+    /// 最低位可捕获由触发角等在同一批 <c>SendInput</c> 中瞬间按下又抬起的模拟 Win 键。
+    /// 不安装全局钩子、不修改任何状态。
+    /// </summary>
+    bool IsWindowsKeyPressed();
 
     /// <summary>
     /// 读取当前鼠标光标的屏幕坐标（像素）。

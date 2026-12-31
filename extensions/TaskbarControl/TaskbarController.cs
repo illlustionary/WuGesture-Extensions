@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 
 namespace WuGesture.Extensions.TaskbarControl;
 
 /// <summary>
 /// 任务栏控制核心逻辑：面向 Windows 10 的「常驻隐藏模式」。
-/// 前提是系统已开启任务栏自动隐藏；进入隐藏模式后启动 20ms 轮询的轻量后台监视线程，
+/// 前提是系统已开启任务栏自动隐藏；进入隐藏模式后启动约 10ms 轮询的轻量后台监视线程，
 /// 周期性实时枚举主/副任务栏窗口，按窗口尺寸自适应判断自动隐藏的「收起」与「展开」状态：
-/// 仅在收起状态连续稳定若干 tick 后采集固定基准快照（原位置、宽高、显示器、贴靠边、可见厚度），
-/// 以基准按绝对坐标沿贴靠的屏幕边缘向外移出可见厚度像素（完整离屏，消除残留边线/白条）；
-/// 动画中间帧、展开冷却期与位置变化中均不采样、不移出，避免与 explorer 动画抢位置导致基准漂移。
-/// 当 Win 键、开始菜单或外壳将任务栏滑出（展开）时清理偏移记录、由 explorer 控制完整显示；
-/// 光标到达任务栏对应的屏幕边缘时，将已偏移窗口移回基准位置并交给 explorer 原生自动隐藏展开；
-/// 光标离开且任务栏重新稳定收起后再移出。退出隐藏模式或释放时停止监视线程并把仍处偏移位置的窗口移回原位。
+/// 仅在窗口连续稳定收起后采集固定基准快照（原位置、宽高、显示器、贴靠边、可见厚度），
+/// 当光标不在任务栏对应的屏幕边缘且窗口处于收起基准位置时，用 <c>SetWindowRgn</c> 裁剪掉窗口位于屏幕内的
+/// 残留厚度（不改变窗口位置、宽高与可见性，不裁剪四周），使 explorer 在任意全屏遮罩/覆盖层显示或隐藏时
+/// 重置窗口矩形也不会露出底部 2px 残留白线；窗口始终保持可见且矩形由 explorer 自由管理，
+/// 按 Win 键、打开开始菜单、切换等 explorer 滑出任务栏时，矩形一离开收起基准即清除裁剪区域完整显示；
+/// 光标到达任务栏对应的屏幕边缘并连续驻留达到驻留阈值后同样清除裁剪区域并交给 explorer 原生展开；
+/// 光标离开且任务栏收回基准收起位置后再次裁剪。Win 键按下（含触发角等方式在同一瞬间按下又抬起的模拟 Win 键）
+/// 时只读预判并提前清除裁剪区域并短暂宽限，避免滑出首帧被裁剪。退出隐藏模式或释放时清除所有由本插件设置的裁剪区域并清空状态。
 /// 所有状态由同一把锁保护；不注入 DLL、不安装钩子、不修改注册表/系统设置、不联网、不需要管理员权限。
 /// </summary>
 internal sealed class TaskbarController : IDisposable
@@ -26,29 +27,41 @@ internal sealed class TaskbarController : IDisposable
         "未开启 Windows 任务栏自动隐藏：请先在 设置 → 个性化 → 任务栏 中开启“自动隐藏任务栏”后再试";
 
     /// <summary>
-    /// 默认后台轮询间隔（毫秒）：20ms 兼顾贴边交接与收起后重新隐藏的响应速度。
+    /// 默认后台轮询间隔（毫秒）：约 10ms 轮询一次，及时裁剪收起的任务栏并响应贴边/展开。
     /// </summary>
-    internal const int DefaultPollIntervalMs = 20;
+    internal const int DefaultPollIntervalMs = 10;
+
+    /// <summary>
+    /// 光标到达任务栏屏幕边缘后需连续停留的 tick 数（10ms 轮询下约 60ms），达到后才清除已设置的裁剪区域并交给 explorer 展开；
+    /// 避免手势起手/划过屏幕边缘时瞬间放出任务栏。
+    /// </summary>
+    internal const int CursorEdgeDwellTicks = 6;
+
+    /// <summary>
+    /// 检测到 Win 键按下后保持完整显示的宽限 tick 数（10ms 轮询下约 150ms），
+    /// 覆盖 explorer 从收到 Win 键到开始滑出任务栏的动画起始时间；宽限期满且窗口仍处于收起基准时重新裁剪。
+    /// </summary>
+    internal const int WinKeyGraceTicks = 15;
+
+    /// <summary>
+    /// 光标贴边判定的最小容差（像素）：与 Windows 10 自动隐藏收起时残留的 2px 可见厚度对齐
+    /// （实测 explorer 仅在光标进入底部 2px 时响应展开；更远会显示却不展开、停在 2px 白条）。
+    /// 高 DPI 或高任务栏下基准可见厚度更大时取基准厚度。
+    /// </summary>
+    internal const int MinEdgeRevealTolerance = 2;
 
     private const string DisposedMessage = "任务栏控制已释放，请重新加载扩展";
     private const int MonitorJoinTimeoutMs = 1000;
     private const string MonitorThreadName = "TaskbarControl.Monitor";
 
-    // 窗口矩形连续保持不变的 tick 数达到该值才视为「稳定」，只有稳定收起才允许采样基准或移出。
+    // 窗口矩形连续保持不变的 tick 数达到该值才视为「稳定」，只有稳定收起才允许采集基准或裁剪。
     private const int StableTickCount = 3;
-
-    // 检测到展开后保持的冷却 tick 数（20ms 轮询下约 200ms），期间不采样、不移出，避免与 explorer 动画抢位置。
-    private const int ExpandCooldownTicks = 10;
-
-    // 位置等价判断容差（像素）：仅用于当前位置 ≈ 基准/移出位置，容忍高 DPI 缩放与坐标舍入带来的 1~2 像素误差；
-    // 稳定性判定不使用容差，要求相邻 tick 的窗口矩形完全一致（慢速动画每 tick 位移 ≤2px 也不会被误判为稳定）。
-    private const int PositionTolerance = 2;
 
     private readonly ITaskbarNative _native;
     private readonly int _pollIntervalMs;
     private readonly object _gate = new();
 
-    // 每个任务栏窗口的隐藏状态（基准快照、偏移记录、稳定性追踪与展开冷却）：
+    // 每个任务栏窗口的隐藏状态（基准快照、稳定性追踪、光标驻留与裁剪记录）：
     // 键为任务栏窗口句柄；实时枚举清理已消失句柄，避免 explorer 重启后误操作。
     private readonly Dictionary<IntPtr, TaskbarWindowState> _windowStates = [];
     private bool _hiddenMode;
@@ -68,7 +81,7 @@ internal sealed class TaskbarController : IDisposable
     /// 使用指定原生实现与轮询间隔创建控制器（供单元测试注入假实现与短/长间隔）。
     /// </summary>
     /// <param name="native">任务栏窗口原生操作实现。</param>
-    /// <param name="pollIntervalMs">后台监视线程轮询间隔（毫秒），默认 20ms。</param>
+    /// <param name="pollIntervalMs">后台监视线程轮询间隔（毫秒），默认 10ms。</param>
     internal TaskbarController(ITaskbarNative native, int pollIntervalMs = DefaultPollIntervalMs)
     {
         ArgumentNullException.ThrowIfNull(native);
@@ -79,8 +92,8 @@ internal sealed class TaskbarController : IDisposable
 
     /// <summary>
     /// 进入任务栏隐藏模式：要求系统已开启任务栏自动隐藏；进入后立即同步观察一次（收起状态连续稳定后
-    /// 按固定基准移出可见厚度像素），并启动后台监视线程持续处理展开/收起、光标贴边交接与 explorer 重启带来的窗口变化。
-    /// 已处于隐藏模式时幂等成功并同步刷新一次；未开启自动隐藏时返回带中文指引的失败结果。
+    /// 设置裁剪区域隐藏屏幕内的残留边线），并启动后台监视线程持续处理展开/收起、光标贴边显示、Win 键预判
+    /// 与 explorer 重启带来的窗口变化。已处于隐藏模式时幂等成功并同步刷新一次；未开启自动隐藏时返回带中文指引的失败结果。
     /// </summary>
     /// <returns>操作结果；成功时 <see cref="TaskbarOperationResult.Success"/> 为 <see langword="true"/>。</returns>
     public TaskbarOperationResult Hide()
@@ -105,20 +118,21 @@ internal sealed class TaskbarController : IDisposable
             }
 
             _hiddenMode = true;
+            TaskbarDiagnosticLog.Write($"进入隐藏模式（轮询间隔 {_pollIntervalMs}ms，稳定 {StableTickCount} tick，光标贴边驻留 {CursorEdgeDwellTicks} tick，Win 键宽限 {WinKeyGraceTicks} tick）");
             try
             {
-                // 进入后立即同步观察一次；窗口连续稳定收起后才在后续 tick 移出，不等待后台线程首次轮询。
+                // 进入后立即同步观察一次；窗口连续稳定收起后才在后续 tick 设置裁剪区域，不等待后台线程首次轮询。
                 ApplyHiddenTickLocked();
                 StartMonitorLocked();
             }
             catch
             {
-                // 进入失败时回滚隐藏模式并尽力把已移出的窗口移回原位，异常原样向上传播。
+                // 进入失败时回滚隐藏模式并尽力清除已设置的裁剪区域，异常原样向上传播。
                 _hiddenMode = false;
-                var restoreError = RestoreAllOffsetWindowsLocked();
+                var restoreError = RestoreAllAppliedRegionsLocked();
                 if (restoreError is not null)
                 {
-                    Debug.WriteLine($"[TaskbarControl] 进入隐藏模式失败后的恢复异常：{restoreError.Message}");
+                    TaskbarDiagnosticLog.Write($"进入隐藏模式失败后的恢复异常：{restoreError.Message}");
                 }
 
                 throw;
@@ -129,9 +143,8 @@ internal sealed class TaskbarController : IDisposable
     }
 
     /// <summary>
-    /// 退出任务栏隐藏模式并停止后台监视线程；将所有仍处于移出位置的窗口移回原位恢复完整显示，
-    /// 已自行展开或位置已变化的任务栏不做移动；清空全部窗口状态（基准、稳定性、冷却与偏移记录）。
-    /// 未处于隐藏模式时同样成功且幂等；无任务栏窗口时也成功。
+    /// 退出任务栏隐藏模式并停止后台监视线程；清除所有由本插件设置的任务栏窗口裁剪区域，
+    /// 并清空全部窗口状态（基准、稳定性与裁剪记录）。未处于隐藏模式时同样成功且幂等；无任务栏窗口时也成功。
     /// </summary>
     /// <returns>操作结果；成功时 <see cref="TaskbarOperationResult.Success"/> 为 <see langword="true"/>。</returns>
     public TaskbarOperationResult Show()
@@ -148,13 +161,14 @@ internal sealed class TaskbarController : IDisposable
             }
 
             _hiddenMode = false;
+            TaskbarDiagnosticLog.Write("退出隐藏模式：停止监视线程并清除由本插件设置的任务栏窗口裁剪区域");
             thread = _monitorThread;
             stopSignal = _monitorStopSignal;
             _monitorThread = null;
             _monitorStopSignal = null;
 
             // 持锁期间线程无法进入 tick；先将 _hiddenMode 置 false，之后线程即使醒来也会直接退出。
-            restoreError = RestoreAllOffsetWindowsLocked();
+            restoreError = RestoreAllAppliedRegionsLocked();
         }
 
         // 不持锁等待线程退出，避免与线程获取同一把锁造成死锁。
@@ -192,7 +206,7 @@ internal sealed class TaskbarController : IDisposable
 
     /// <summary>
     /// 释放控制器：幂等且绝不抛异常。停止后台监视线程（带超时等待退出），
-    /// 将仍处于移出位置的窗口移回原位并清空全部窗口状态（内部异常只写调试日志）；之后动作一律失败。
+    /// 清除仍由本插件设置的任务栏窗口裁剪区域并清空全部窗口状态（内部异常只写调试日志）；之后动作一律失败。
     /// 宿主在禁用、重载或退出扩展时调用。
     /// </summary>
     public void Dispose()
@@ -209,11 +223,11 @@ internal sealed class TaskbarController : IDisposable
             }
 
             _disposed = true;
-            shouldRestore = HasMovedWindowLocked();
+            shouldRestore = HasAppliedRegionLocked();
             _hiddenMode = false;
             if (!shouldRestore)
             {
-                // 无偏移记录时无需枚举恢复，直接丢弃基准/稳定性/冷却状态。
+                // 无裁剪记录时无需恢复，直接丢弃基准/稳定性状态。
                 _windowStates.Clear();
             }
 
@@ -229,7 +243,7 @@ internal sealed class TaskbarController : IDisposable
         }
         catch (Exception exception)
         {
-            Debug.WriteLine($"[TaskbarControl] 释放时停止监视线程失败：{exception.Message}");
+            TaskbarDiagnosticLog.Write($"释放时停止监视线程失败：{exception.Message}");
         }
 
         if (shouldRestore)
@@ -238,16 +252,19 @@ internal sealed class TaskbarController : IDisposable
             {
                 try
                 {
-                    var restoreError = RestoreAllOffsetWindowsLocked();
+                    var restoreError = RestoreAllAppliedRegionsLocked();
                     if (restoreError is not null)
                     {
-                        Debug.WriteLine($"[TaskbarControl] 释放时恢复任务栏失败：{restoreError.Message}");
+                        TaskbarDiagnosticLog.Write($"释放时恢复任务栏失败：{restoreError.Message}");
                     }
                 }
                 catch (Exception exception)
                 {
+                    TaskbarDiagnosticLog.Write($"释放时恢复任务栏失败：{exception.Message}");
+                }
+                finally
+                {
                     _windowStates.Clear();
-                    Debug.WriteLine($"[TaskbarControl] 释放时恢复任务栏失败：{exception.Message}");
                 }
             }
         }
@@ -274,32 +291,51 @@ internal sealed class TaskbarController : IDisposable
 
     /// <summary>
     /// 隐藏模式下的单次同步更新（调用方必须持有 <see cref="_gate"/>）：
-    /// 实时枚举全部任务栏窗口并清理已消失句柄的窗口状态，更新每个窗口的稳定性追踪与展开冷却；
+    /// 实时枚举全部任务栏窗口；枚举暂时遗漏但句柄仍有效的已知任务栏窗口（如 Windows 10 打开开始菜单期间
+    /// <c>EnumWindows</c> 枚举不到 <c>Shell_TrayWnd</c>）按缓存句柄继续处理，仅清理确实不再是任务栏窗口的句柄状态；
+    /// 更新每个窗口的稳定性追踪；
     /// 按窗口尺寸自适应判定收起/展开（收起：贴边且 0 &lt; 厚度 &lt;= max(2, 短边 / 4)；展开：厚度超过该阈值或未贴边）：
-    /// 展开时清稳定计数、刷新冷却，若存在偏移记录且当前位置仍在移出位置则写回基准原位置，否则仅删除记录；
-    /// 光标贴边时把偏移窗口移回基准位置交接给 explorer 并清稳定计数；
-    /// 仅稳定收起、不在冷却期且不在移出位置时，以固定基准（首次或失效后重新采集）沿边缘向外移出基准厚度；
-    /// 动画中间帧（位置未稳定）不采样、不移出；厚度 == 0 表示已完全移出，保持不动。
+    /// 展开时清稳定计数与光标驻留，若窗口已设置裁剪区域则立即清除恢复完整显示（交还 explorer，如 Win 键/开始菜单）；
+    /// 收起时：光标到达任务栏对应的屏幕边缘并连续驻留达到 <see cref="CursorEdgeDwellTicks"/> 后清除裁剪区域
+    /// 交给 explorer 展开；光标离开后，窗口精确回到固定基准收起矩形时立即裁剪（每次校验区域是否被 explorer 重置并补设），
+    /// 基准未知或稳定到新位置时连续稳定 <see cref="StableTickCount"/> 个 tick 后采集/更新基准并裁剪；
+    /// 窗口矩形偏离基准（展开/收起动画中间帧）时立即清除裁剪区域，避免裁剪到展开中的任务栏；
+    /// Win 键按下时提前清除裁剪区域并进入 <see cref="WinKeyGraceTicks"/> 宽限期，宽限期内不重新裁剪。
+    /// 裁剪只针对窗口在屏幕内的残留厚度（不裁四周），不改变窗口可见性、位置与宽高，explorer 始终自由移动其矩形。
     /// </summary>
     private void ApplyHiddenTickLocked()
     {
-        var windows = _native.FindTaskbarWindows();
+        var windows = new List<TaskbarWindow>(_native.FindTaskbarWindows());
         var liveHandles = new HashSet<IntPtr>();
         foreach (var window in windows)
         {
             liveHandles.Add(window.Handle);
         }
 
-        // explorer 重启后旧句柄消失：清理列表中不再存在的句柄状态，避免句柄复用误操作。
+        // Windows 10 打开开始菜单期间，后台线程调用 EnumWindows 会暂时枚举不到 Shell_TrayWnd，
+        // 但窗口句柄仍有效且矩形已展开；此时必须保留已有状态并继续按缓存句柄处理，
+        // 否则会误判窗口消失而丢弃裁剪记录，导致展开后的任务栏仍被裁掉顶部残留厚度（任务栏与开始菜单之间出现 2px 空隙）。
         foreach (var handle in _windowStates.Keys.ToArray())
         {
-            if (!liveHandles.Contains(handle))
+            if (liveHandles.Contains(handle))
             {
-                _windowStates.Remove(handle);
+                continue;
             }
+
+            if (_native.TryGetTaskbarWindow(handle, out var cachedWindow))
+            {
+                windows.Add(cachedWindow);
+                liveHandles.Add(handle);
+                continue;
+            }
+
+            // 句柄确实不再是任务栏窗口（explorer 重启后旧句柄消失）：清理状态，避免句柄复用误操作。
+            TaskbarDiagnosticLog.Write($"任务栏窗口 0x{handle.ToInt64():X} 已消失，清理其隐藏状态");
+            _windowStates.Remove(handle);
         }
 
         var cursor = _native.GetCursorPosition();
+        var winKeyPressed = _native.IsWindowsKeyPressed();
         foreach (var window in windows)
         {
             if (!_native.TryGetTaskbarBounds(window.Handle, out var bounds))
@@ -311,33 +347,45 @@ internal sealed class TaskbarController : IDisposable
             {
                 state = new TaskbarWindowState();
                 _windowStates.Add(window.Handle, state);
+                TaskbarDiagnosticLog.Write(
+                    $"发现任务栏窗口 0x{window.Handle.ToInt64():X}（{(window.IsPrimary ? "主" : "副")}），矩形 {FormatRect(bounds.Window)}");
             }
 
             var rect = bounds.Window;
-            UpdateStability(state, rect);
-
             var docked = TryGetDockedEdge(bounds, out var edge, out var thickness);
+            var previousRect = state.LastRect;
+            var hadPreviousRect = state.HasLastRect;
+            UpdateStability(state, rect);
+            if (hadPreviousRect && !IsSameWindowRect(previousRect, rect))
+            {
+                TaskbarDiagnosticLog.Write(
+                    $"任务栏窗口 0x{window.Handle.ToInt64():X} 位置变化：{FormatRect(previousRect)} -> {FormatRect(rect)}（{DescribeWindowState(docked, edge, thickness)}，RegionApplied={state.RegionApplied}，StableTicks={state.StableTicks}）");
+            }
+
+            if (winKeyPressed)
+            {
+                state.WinKeyGraceTicks = WinKeyGraceTicks;
+            }
+            else if (state.WinKeyGraceTicks > 0)
+            {
+                state.WinKeyGraceTicks--;
+            }
+
             if (state.Baseline is { } invalidBaseline
                 && (invalidBaseline.WindowWidth != rect.Width
                     || invalidBaseline.WindowHeight != rect.Height
                     || invalidBaseline.Monitor != bounds.Monitor
                     || invalidBaseline.Edge != edge))
             {
-                // 基准失效（窗口宽高/显示器矩形/贴靠边变化或不再贴边）：丢弃基准与偏移记录，允许后续重新采集。
+                // 基准失效（窗口宽高/显示器矩形/贴靠边变化或不再贴边）：丢弃基准，允许后续重新采集。
+                TaskbarDiagnosticLog.Write($"任务栏窗口 0x{window.Handle.ToInt64():X} 基准失效（窗口宽高/显示器矩形/贴靠边变化），丢弃基准");
                 state.Baseline = null;
-                state.Moved = null;
-            }
-
-            var inCooldown = state.CooldownTicks > 0;
-            if (state.CooldownTicks > 0)
-            {
-                state.CooldownTicks--;
             }
 
             if (!docked)
             {
                 // 未贴靠任何屏幕边缘：视为展开，按展开分支处理。
-                HandleExpandedLocked(window.Handle, state, rect);
+                HandleExpandedLocked(window.Handle, state, rect, docked: false, TaskbarEdge.None, thickness);
                 continue;
             }
 
@@ -346,61 +394,88 @@ internal sealed class TaskbarController : IDisposable
             var collapseThreshold = Math.Max(2, shortSide / 4);
             if (thickness > collapseThreshold)
             {
-                // 展开（Win 键/开始菜单/外壳滑出）：explorer 已接管位置。
-                HandleExpandedLocked(window.Handle, state, rect);
+                // 展开（Win 键/开始菜单/外壳滑出或全屏覆盖层导致任务栏滑出）：explorer 已接管位置。
+                HandleExpandedLocked(window.Handle, state, rect, docked: true, edge, thickness);
                 continue;
             }
 
-            if (IsCursorAtEdge(cursor.X, cursor.Y, bounds.Monitor, edge))
+            if (state.WasExpanded)
             {
-                if (state.Moved is not null)
-                {
-                    if (state.Baseline is { } baseline)
-                    {
-                        // 光标到达屏幕边缘：先把偏移窗口移回基准位置，交给 explorer 原生自动隐藏展开。
-                        if (!_native.MoveTaskbarWindow(window.Handle, baseline.OriginalLeft, baseline.OriginalTop))
-                        {
-                            Debug.WriteLine($"[TaskbarControl] 光标贴边时恢复任务栏窗口位置失败：0x{window.Handle.ToInt64():X}");
-                        }
-                    }
+                state.WasExpanded = false;
+                TaskbarDiagnosticLog.Write(
+                    $"任务栏窗口 0x{window.Handle.ToInt64():X} 回到收起状态（{DescribeWindowState(docked: true, edge, thickness)}，StableTicks={state.StableTicks}，RegionApplied={state.RegionApplied}）");
+            }
 
-                    state.Moved = null;
+            // 贴边触区与自动隐藏收起时的可见残留厚度对齐（至少 2px），确保恢复完整显示后 explorer 会自动开始展开动画，
+            // 不会出现“显示了却停在 2px 白条”的情况。
+            var edgeTolerance = Math.Max(MinEdgeRevealTolerance, state.Baseline?.OriginalThickness ?? thickness);
+            var cursorAtEdge = IsCursorAtEdge(cursor.X, cursor.Y, bounds.Monitor, edge, edgeTolerance);
+            if (cursorAtEdge)
+            {
+                if (state.EdgeDwellTicks == 0)
+                {
+                    TaskbarDiagnosticLog.Write(
+                        $"光标到达任务栏边缘（{edge}，光标 {cursor.X},{cursor.Y}），开始驻留计时（需连续 {CursorEdgeDwellTicks} tick）");
                 }
 
-                // 清稳定计数，本轮不重新偏移；光标离开后需重新稳定（且不在冷却期）才再次移出。
-                state.StableTicks = 0;
+                if (state.EdgeDwellTicks < CursorEdgeDwellTicks)
+                {
+                    state.EdgeDwellTicks++;
+                }
+
+                if (state.EdgeDwellTicks >= CursorEdgeDwellTicks)
+                {
+                    // 光标在边缘驻留达到阈值：清除裁剪区域，交给 explorer 原生自动隐藏展开。
+                    ClearRegionLocked(
+                        window.Handle,
+                        state,
+                        $"光标贴边驻留达到 {CursorEdgeDwellTicks} tick，清除裁剪区域交给 explorer 展开");
+                }
+
+                // 光标贴边时保持当前显示状态，本轮不采样、不裁剪。
                 continue;
             }
 
-            if (thickness == 0)
+            if (state.EdgeDwellTicks > 0)
             {
-                // 已完全移出屏幕：不动。
-                continue;
+                TaskbarDiagnosticLog.Write($"光标离开任务栏边缘（{edge}），驻留计时清零");
+                state.EdgeDwellTicks = 0;
             }
 
-            // 以下为收起状态（0 < thickness <= collapseThreshold）。
-            if (inCooldown || state.StableTicks < StableTickCount)
+            if (winKeyPressed)
             {
-                // 展开冷却期内不采样、不移出；位置未稳定（动画中间帧）同样不采样、不移出。
-                continue;
+                // Win 键按下：提前清除裁剪区域，避免 explorer 刚开始滑出时仍被裁剪；宽限期见下方基准分支。
+                ClearRegionLocked(window.Handle, state, "Win 键按下，提前清除裁剪区域");
             }
 
-            if (IsAtMovedPosition(rect, state))
+            // 窗口精确回到固定基准收起矩形（展开后收回的终点，或外部覆盖层重置回基准）：首次精确观察即裁剪，
+            // 避免在收起终点露出 2px 残留白线；每次校验区域是否仍存在（explorer 可能自行重置），宽限期内不重新裁剪。
+            if (state.Baseline is { } baseline)
             {
-                // 当前已处于记录的移出位置（比基准更近/等距）：不重复移动，避免与 explorer 抖动抢位置。
-                continue;
-            }
+                if (IsExactBaselineRect(rect, baseline))
+                {
+                    if (state.WinKeyGraceTicks > 0)
+                    {
+                        ClearRegionLocked(window.Handle, state, "Win 键展开宽限期内保持完整显示");
+                        continue;
+                    }
 
-            var currentBaseline = state.Baseline;
-            if (currentBaseline is null
-                || !IsNearPosition(
-                    rect,
-                    currentBaseline.Value.OriginalLeft,
-                    currentBaseline.Value.OriginalTop))
-            {
-                // 稳定收起时采集基准快照；若当前位置离基准超出容差（且不在移出位置附近），
-                // 说明 explorer 稳定地重置了收起位置，丢弃旧基准/记录后重新采集（动画帧因未稳定不会走到这里）。
-                currentBaseline = new TaskbarBaseline(
+                    ApplyRegionLocked(window.Handle, state, rect, edge, thickness, "精确回到收起基准");
+                    continue;
+                }
+
+                // 矩形偏离收起基准（展开/收回动画中间帧或 explorer 稳定重置位置）：先清除裁剪区域，避免裁剪到动画中的任务栏。
+                ClearRegionLocked(window.Handle, state, "窗口矩形偏离收起基准");
+
+                if (state.StableTicks < StableTickCount)
+                {
+                    // 收起/展开动画中间帧（位置未稳定且未精确回到基准）：不采样、不裁剪。
+                    continue;
+                }
+
+                // 稳定收起但位置不同于旧基准（explorer 稳定重置收起位置、尺寸/显示器/贴靠边变化后重新收起）：
+                // 重新采集基准后再裁剪。
+                var newBaseline = new TaskbarBaseline(
                     rect.Left,
                     rect.Top,
                     rect.Width,
@@ -408,46 +483,210 @@ internal sealed class TaskbarController : IDisposable
                     bounds.Monitor,
                     edge,
                     thickness);
-                state.Baseline = currentBaseline;
-                state.Moved = null;
+                state.Baseline = newBaseline;
+                TaskbarDiagnosticLog.Write(
+                    $"重新采集任务栏窗口 0x{window.Handle.ToInt64():X} 基准：{FormatRect(rect)}（{DescribeWindowState(docked: true, edge, thickness)}）");
+                if (state.WinKeyGraceTicks > 0)
+                {
+                    continue;
+                }
+
+                ApplyRegionLocked(window.Handle, state, rect, edge, thickness, "稳定收起（新基准）");
+                continue;
             }
 
-            var (targetLeft, targetTop) = ComputeMoveTarget(currentBaseline.Value);
-            if (_native.MoveTaskbarWindow(window.Handle, targetLeft, targetTop))
+            // 基准未知：清除可能残留的旧裁剪区域，等待连续稳定收起后采集基准。
+            ClearRegionLocked(window.Handle, state, "尚未采集收起基准");
+            if (state.StableTicks < StableTickCount)
             {
-                // 移动成功后记录移出位置，保持基准不变；窗口实际位置已变，稳定性按新位置重新累计。
-                state.Moved = new TaskbarMove(targetLeft, targetTop);
-                state.LastRect = new TaskbarRect(targetLeft, targetTop, targetLeft + rect.Width, targetTop + rect.Height);
-                state.HasLastRect = true;
-                state.StableTicks = 1;
+                // 基准未知时需连续稳定收起后才采集基准并裁剪，避免采到动画中间帧。
+                continue;
             }
+
+            var collectedBaseline = new TaskbarBaseline(
+                rect.Left,
+                rect.Top,
+                rect.Width,
+                rect.Height,
+                bounds.Monitor,
+                edge,
+                thickness);
+            state.Baseline = collectedBaseline;
+            TaskbarDiagnosticLog.Write(
+                $"采集任务栏窗口 0x{window.Handle.ToInt64():X} 基准：{FormatRect(rect)}（{DescribeWindowState(docked: true, edge, thickness)}）");
+            if (state.WinKeyGraceTicks > 0)
+            {
+                continue;
+            }
+
+            ApplyRegionLocked(window.Handle, state, rect, edge, thickness, "稳定收起");
         }
     }
 
     /// <summary>
-    /// 处理展开状态（调用方必须持有 <see cref="_gate"/>）：清稳定计数并进入/刷新展开冷却；
-    /// 若存在偏移记录，仅当当前位置仍在移出位置容差内时写回基准原位置，否则只删除记录、不移动窗口。
-    /// 基准（若未因宽高/显示器/贴靠边变化失效）保留，供下次收起复用。
+    /// 处理展开状态（调用方必须持有 <see cref="_gate"/>）：清稳定计数与光标驻留；
+    /// 若窗口当前已设置裁剪区域，立即清除以恢复完整显示交给 explorer（覆盖 Win 键、开始菜单、外壳滑出等展开场景）。
     /// </summary>
     /// <param name="handle">任务栏窗口句柄。</param>
     /// <param name="state">该窗口的隐藏状态。</param>
     /// <param name="rect">窗口当前矩形。</param>
-    private void HandleExpandedLocked(IntPtr handle, TaskbarWindowState state, in TaskbarRect rect)
+    /// <param name="docked">窗口当前是否贴靠某条屏幕边缘。</param>
+    /// <param name="edge">贴靠的屏幕边缘（未贴靠时为 <see cref="TaskbarEdge.None"/>）。</param>
+    /// <param name="thickness">窗口当前在屏幕内的可见厚度（像素）。</param>
+    private void HandleExpandedLocked(
+        IntPtr handle,
+        TaskbarWindowState state,
+        in TaskbarRect rect,
+        bool docked,
+        TaskbarEdge edge,
+        int thickness)
     {
         state.StableTicks = 0;
-        state.CooldownTicks = ExpandCooldownTicks;
-        if (state.Moved is { } moved)
+        state.EdgeDwellTicks = 0;
+        if (!state.WasExpanded)
         {
-            if (state.Baseline is { } baseline && IsNearPosition(rect, moved.Left, moved.Top))
-            {
-                if (!_native.MoveTaskbarWindow(handle, baseline.OriginalLeft, baseline.OriginalTop))
-                {
-                    Debug.WriteLine($"[TaskbarControl] 展开时恢复任务栏窗口位置失败：0x{handle.ToInt64():X}");
-                }
-            }
-
-            state.Moved = null;
+            state.WasExpanded = true;
+            TaskbarDiagnosticLog.Write(
+                $"任务栏窗口 0x{handle.ToInt64():X} 进入展开状态（{DescribeWindowState(docked, edge, thickness)}，坐标 {FormatRect(rect)}，RegionApplied={state.RegionApplied}）");
         }
+
+        if (state.RegionApplied)
+        {
+            ClearRegionLocked(handle, state, "explorer 展开任务栏");
+        }
+    }
+
+    /// <summary>
+    /// 为收起状态的任务栏窗口设置裁剪区域（调用方必须持有 <see cref="_gate"/>）：
+    /// 先按窗口贴靠边与可见厚度计算「只裁掉窗口在屏幕内残留厚度」的区域；
+    /// 若已裁剪且 explorer 仍保留同一区域则不做任何事，若区域缺失或被 explorer 重置则重新设置；
+    /// 调用 <see cref="ITaskbarNative.SetTaskbarWindowRegion"/> 成功后记录裁剪状态，失败只写诊断日志供下一 tick 重试。
+    /// </summary>
+    /// <param name="handle">任务栏窗口句柄。</param>
+    /// <param name="state">该窗口的隐藏状态。</param>
+    /// <param name="rect">窗口当前矩形（仅用于诊断日志）。</param>
+    /// <param name="edge">贴靠的屏幕边缘。</param>
+    /// <param name="thickness">窗口当前在屏幕内的可见厚度（像素）。</param>
+    /// <param name="reason">触发本次裁剪的原因（仅用于诊断日志）。</param>
+    private void ApplyRegionLocked(
+        IntPtr handle,
+        TaskbarWindowState state,
+        in TaskbarRect rect,
+        TaskbarEdge edge,
+        int thickness,
+        string reason)
+    {
+        if (GetCollapsedWindowRegion(rect, edge, thickness) is not { } region)
+        {
+            ClearRegionLocked(handle, state, "无法计算裁剪区域");
+            return;
+        }
+
+        if (state.RegionApplied && _native.IsTaskbarWindowRegionApplied(handle, region))
+        {
+            return;
+        }
+
+        if (!_native.SetTaskbarWindowRegion(handle, region))
+        {
+            TaskbarDiagnosticLog.Write($"设置任务栏窗口裁剪区域失败：0x{handle.ToInt64():X}，区域 {FormatRect(region)}，原因：{reason}");
+            return;
+        }
+
+        var wasApplied = state.RegionApplied;
+        state.RegionApplied = true;
+        TaskbarDiagnosticLog.Write(
+            $"已{(wasApplied ? "补设" : "设置")}任务栏窗口裁剪区域 0x{handle.ToInt64():X}（窗口 {FormatRect(rect)}，区域 {FormatRect(region)}，原因：{reason}）");
+    }
+
+    /// <summary>
+    /// 清除由本插件为指定任务栏窗口设置的裁剪区域（调用方必须持有 <see cref="_gate"/>）：
+    /// 若窗口当前未设置裁剪区域则不做任何事；调用 <see cref="ITaskbarNative.SetTaskbarWindowRegion"/>
+    /// 传入 <see langword="null"/> 成功后清除裁剪记录，失败只写诊断日志供下一 tick 重试。
+    /// </summary>
+    /// <param name="handle">任务栏窗口句柄。</param>
+    /// <param name="state">该窗口的隐藏状态。</param>
+    /// <param name="reason">触发本次清除的原因（仅用于诊断日志）。</param>
+    private void ClearRegionLocked(IntPtr handle, TaskbarWindowState state, string reason)
+    {
+        if (!state.RegionApplied)
+        {
+            return;
+        }
+
+        if (!_native.SetTaskbarWindowRegion(handle, null))
+        {
+            TaskbarDiagnosticLog.Write($"清除任务栏窗口裁剪区域失败：0x{handle.ToInt64():X}，原因：{reason}");
+            return;
+        }
+
+        state.RegionApplied = false;
+        TaskbarDiagnosticLog.Write($"已清除任务栏窗口裁剪区域 0x{handle.ToInt64():X}（原因：{reason}）");
+    }
+
+    /// <summary>
+    /// 计算收起状态任务栏窗口的裁剪区域（窗口相对坐标）：只裁掉窗口落在屏幕内的残留厚度部分，
+    /// 保留其余部分（位于屏幕外）不裁四周，避免切掉图标或底部运行标注。
+    /// 底部：裁掉顶部 <paramref name="thickness"/>；顶部：裁掉底部；左侧：裁掉右侧；右侧：裁掉左侧。
+    /// </summary>
+    /// <param name="rect">窗口当前矩形（提供窗口宽高）。</param>
+    /// <param name="edge">贴靠的屏幕边缘。</param>
+    /// <param name="thickness">窗口当前在屏幕内的可见厚度（像素）。</param>
+    /// <returns>窗口相对坐标的裁剪区域；无法裁剪时返回 <see langword="null"/>。</returns>
+    private static TaskbarRect? GetCollapsedWindowRegion(in TaskbarRect rect, TaskbarEdge edge, int thickness)
+    {
+        if (rect.Width <= 0 || rect.Height <= 0 || thickness <= 0)
+        {
+            return null;
+        }
+
+        var region = edge switch
+        {
+            TaskbarEdge.Bottom => new TaskbarRect(0, thickness, rect.Width, rect.Height),
+            TaskbarEdge.Top => new TaskbarRect(0, 0, rect.Width, rect.Height - thickness),
+            TaskbarEdge.Left => new TaskbarRect(0, 0, rect.Width - thickness, rect.Height),
+            TaskbarEdge.Right => new TaskbarRect(thickness, 0, rect.Width, rect.Height),
+            _ => (TaskbarRect?)null,
+        };
+
+        return region is { } value && value.Width > 0 && value.Height > 0 ? region : null;
+    }
+
+    /// <summary>
+    /// 判断窗口当前矩形是否精确等于基准采集时的收起矩形（Left/Top/Width/Height 完全相等）。
+    /// 用于确认收起到达终点（或外部重置回基准）后立即裁剪；动画中间帧不会命中。
+    /// </summary>
+    /// <param name="rect">窗口当前矩形。</param>
+    /// <param name="baseline">固定基准快照。</param>
+    /// <returns>矩形完全等于基准收起矩形时返回 <see langword="true"/>。</returns>
+    private static bool IsExactBaselineRect(in TaskbarRect rect, in TaskbarBaseline baseline)
+    {
+        return rect.Left == baseline.OriginalLeft
+            && rect.Top == baseline.OriginalTop
+            && rect.Width == baseline.WindowWidth
+            && rect.Height == baseline.WindowHeight;
+    }
+
+    /// <summary>
+    /// 格式化任务栏窗口状态描述（仅用于诊断日志）。
+    /// </summary>
+    /// <param name="docked">窗口是否贴靠屏幕边缘。</param>
+    /// <param name="edge">贴靠的屏幕边缘。</param>
+    /// <param name="thickness">可见厚度（像素）。</param>
+    /// <returns>中文状态描述。</returns>
+    private static string DescribeWindowState(bool docked, TaskbarEdge edge, int thickness)
+    {
+        return docked ? $"贴靠 {edge}，可见厚度 {thickness}px" : "未贴靠屏幕边缘";
+    }
+
+    /// <summary>
+    /// 格式化窗口矩形（仅用于诊断日志）。
+    /// </summary>
+    /// <param name="rect">窗口矩形。</param>
+    /// <returns>形如 <c>(0,862,1536,902) 1536x40</c> 的文本。</returns>
+    private static string FormatRect(in TaskbarRect rect)
+    {
+        return $"({rect.Left},{rect.Top},{rect.Right},{rect.Bottom}) {rect.Width}x{rect.Height}";
     }
 
     /// <summary>
@@ -475,81 +714,33 @@ internal sealed class TaskbarController : IDisposable
     }
 
     /// <summary>
-    /// 按固定基准计算移出目标位置（绝对屏幕坐标）：沿基准贴靠边向外偏移基准采集时的可见厚度，
-    /// 与原逻辑方向一致（顶部向上、底部向下、左侧向左、右侧向右）。
+    /// 清除所有由本插件设置的任务栏窗口裁剪区域，并移除对应窗口状态
+    /// （调用方必须持有 <see cref="_gate"/>）。逐项尽力清除，不因单个失败中断其余恢复；
+    /// 清除失败的窗口保留裁剪记录，便于后续再次清除或释放时重试。
+    /// 返回首个异常供调用方决定抛出或记录。无裁剪记录时直接清空状态、不调用原生层。
     /// </summary>
-    /// <param name="baseline">固定基准快照。</param>
-    /// <returns>目标窗口左上角坐标。</returns>
-    private static (int Left, int Top) ComputeMoveTarget(in TaskbarBaseline baseline)
+    /// <returns>恢复过程中遇到的首个异常；全部成功或无裁剪记录时为 <see langword="null"/>。</returns>
+    private Exception? RestoreAllAppliedRegionsLocked()
     {
-        var left = baseline.OriginalLeft;
-        var top = baseline.OriginalTop;
-        switch (baseline.Edge)
-        {
-            case TaskbarEdge.Top:
-                top -= baseline.OriginalThickness;
-                break;
-            case TaskbarEdge.Bottom:
-                top += baseline.OriginalThickness;
-                break;
-            case TaskbarEdge.Left:
-                left -= baseline.OriginalThickness;
-                break;
-            case TaskbarEdge.Right:
-                left += baseline.OriginalThickness;
-                break;
-        }
-
-        return (left, top);
-    }
-
-    /// <summary>
-    /// 将所有仍处偏移位置的窗口移回基准原位置并清空全部窗口状态（基准、稳定性、冷却与偏移记录）
-    /// （调用方必须持有 <see cref="_gate"/>）。仅当窗口仍存在且当前位置约等于记录的移出位置时才移回；
-    /// 已展开或位置已变化的不移动。无偏移记录时直接清空状态、不枚举窗口。
-    /// 逐项尽力恢复，不因单个失败中断其余恢复；返回首个异常供调用方决定抛出或记录。
-    /// </summary>
-    /// <returns>恢复过程中遇到的首个异常；全部成功或无偏移记录时为 <see langword="null"/>。</returns>
-    private Exception? RestoreAllOffsetWindowsLocked()
-    {
-        if (!HasMovedWindowLocked())
-        {
-            _windowStates.Clear();
-            return null;
-        }
-
         Exception? firstError = null;
-        HashSet<IntPtr>? liveHandles = null;
-        try
-        {
-            liveHandles = [.. _native.FindTaskbarWindows().Select(window => window.Handle)];
-        }
-        catch (Exception exception)
-        {
-            firstError = exception;
-        }
-
         foreach (var (handle, state) in _windowStates.ToArray())
         {
-            if (state.Moved is not { } moved || state.Baseline is not { } baseline)
+            if (!state.RegionApplied)
             {
-                continue;
-            }
-
-            if (liveHandles is null || !liveHandles.Contains(handle))
-            {
+                _windowStates.Remove(handle);
                 continue;
             }
 
             try
             {
-                if (_native.TryGetTaskbarBounds(handle, out var bounds)
-                    && IsNearPosition(bounds.Window, moved.Left, moved.Top))
+                if (_native.SetTaskbarWindowRegion(handle, null))
                 {
-                    if (!_native.MoveTaskbarWindow(handle, baseline.OriginalLeft, baseline.OriginalTop))
-                    {
-                        Debug.WriteLine($"[TaskbarControl] 恢复任务栏窗口位置失败：0x{handle.ToInt64():X}");
-                    }
+                    state.RegionApplied = false;
+                    _windowStates.Remove(handle);
+                }
+                else
+                {
+                    TaskbarDiagnosticLog.Write($"清除任务栏窗口裁剪区域失败：0x{handle.ToInt64():X}");
                 }
             }
             catch (Exception exception)
@@ -558,19 +749,18 @@ internal sealed class TaskbarController : IDisposable
             }
         }
 
-        _windowStates.Clear();
         return firstError;
     }
 
     /// <summary>
-    /// 判断当前是否存在偏移记录（调用方必须持有 <see cref="_gate"/>）。
+    /// 判断当前是否存在由本插件设置了裁剪区域的窗口（调用方必须持有 <see cref="_gate"/>）。
     /// </summary>
-    /// <returns>至少一个窗口处于移出位置时返回 <see langword="true"/>。</returns>
-    private bool HasMovedWindowLocked()
+    /// <returns>至少一个窗口设置了裁剪区域时返回 <see langword="true"/>。</returns>
+    private bool HasAppliedRegionLocked()
     {
         foreach (var state in _windowStates.Values)
         {
-            if (state.Moved is not null)
+            if (state.RegionApplied)
             {
                 return true;
             }
@@ -638,74 +828,29 @@ internal sealed class TaskbarController : IDisposable
     }
 
     /// <summary>
-    /// 判断光标是否位于任务栏对应屏幕边缘：水平任务栏要求另一轴坐标落在显示器范围内（底部/右侧容差 1px）。
+    /// 判断光标是否位于任务栏对应屏幕边缘的贴边触区内：水平任务栏要求另一轴坐标落在显示器范围内，
+    /// 垂直方向距离不超过 <paramref name="edgeTolerance"/> 像素（底部：<c>cursorY &gt;= monitor.Bottom - tolerance</c>；
+    /// 顶部：<c>cursorY &lt; monitor.Top + tolerance</c>；左右同理）。
     /// </summary>
     /// <param name="cursorX">光标 X 坐标。</param>
     /// <param name="cursorY">光标 Y 坐标。</param>
     /// <param name="monitor">所属显示器完整矩形。</param>
     /// <param name="edge">任务栏贴靠的屏幕边缘。</param>
-    /// <returns>光标位于对应边缘时返回 <see langword="true"/>。</returns>
-    private static bool IsCursorAtEdge(int cursorX, int cursorY, in TaskbarRect monitor, TaskbarEdge edge)
+    /// <param name="edgeTolerance">贴边触区厚度（像素，至少 1）。</param>
+    /// <returns>光标位于对应边缘的贴边触区内时返回 <see langword="true"/>。</returns>
+    private static bool IsCursorAtEdge(int cursorX, int cursorY, in TaskbarRect monitor, TaskbarEdge edge, int edgeTolerance)
     {
-        var withinHorizontal = cursorX >= monitor.Left && cursorX <= monitor.Right;
-        var withinVertical = cursorY >= monitor.Top && cursorY <= monitor.Bottom;
+        var tolerance = Math.Max(1, edgeTolerance);
+        var withinHorizontal = cursorX >= monitor.Left && cursorX < monitor.Right;
+        var withinVertical = cursorY >= monitor.Top && cursorY < monitor.Bottom;
         return edge switch
         {
-            TaskbarEdge.Top => cursorY <= monitor.Top && withinHorizontal,
-            TaskbarEdge.Bottom => cursorY >= monitor.Bottom - 1 && withinHorizontal,
-            TaskbarEdge.Left => cursorX <= monitor.Left && withinVertical,
-            TaskbarEdge.Right => cursorX >= monitor.Right - 1 && withinVertical,
+            TaskbarEdge.Top => cursorY >= monitor.Top && cursorY < monitor.Top + tolerance && withinHorizontal,
+            TaskbarEdge.Bottom => cursorY >= monitor.Bottom - tolerance && cursorY < monitor.Bottom && withinHorizontal,
+            TaskbarEdge.Left => cursorX >= monitor.Left && cursorX < monitor.Left + tolerance && withinVertical,
+            TaskbarEdge.Right => cursorX >= monitor.Right - tolerance && cursorX < monitor.Right && withinVertical,
             _ => false,
         };
-    }
-
-    /// <summary>
-    /// 判断窗口当前位置是否处于移出位置（容差 <see cref="PositionTolerance"/> 内）；当基准与移出位置距离很近
-    /// （例如可见厚度 2px 时两者相距仅 2px）导致当前位置同时落在两者容差内时，以距更近者为准，
-    /// 避免把已回到基准收起位置的窗口误判为仍在移出位置而不再移出。
-    /// </summary>
-    /// <param name="window">窗口当前矩形。</param>
-    /// <param name="state">该窗口的隐藏状态。</param>
-    /// <returns>当前位置更接近（或等距于）移出位置时返回 <see langword="true"/>。</returns>
-    private static bool IsAtMovedPosition(in TaskbarRect window, TaskbarWindowState state)
-    {
-        if (state.Moved is not { } moved || !IsNearPosition(window, moved.Left, moved.Top))
-        {
-            return false;
-        }
-
-        if (state.Baseline is not { } baseline)
-        {
-            return true;
-        }
-
-        return PositionDistance(window, moved.Left, moved.Top)
-            <= PositionDistance(window, baseline.OriginalLeft, baseline.OriginalTop);
-    }
-
-    /// <summary>
-    /// 计算窗口左上角到指定位置的距离（曼哈顿距离，像素），用于区分容差范围内的更近位置。
-    /// </summary>
-    /// <param name="window">窗口当前矩形。</param>
-    /// <param name="left">目标左边界。</param>
-    /// <param name="top">目标上边界。</param>
-    /// <returns>左、上边界差值绝对值之和。</returns>
-    private static int PositionDistance(in TaskbarRect window, int left, int top)
-    {
-        return Math.Abs(window.Left - left) + Math.Abs(window.Top - top);
-    }
-
-    /// <summary>
-    /// 判断窗口当前位置是否约等于指定位置（容差 <see cref="PositionTolerance"/> 像素）。
-    /// </summary>
-    /// <param name="window">窗口当前矩形。</param>
-    /// <param name="left">目标左边界。</param>
-    /// <param name="top">目标上边界。</param>
-    /// <returns>左、上边界均在容差内时返回 <see langword="true"/>。</returns>
-    private static bool IsNearPosition(in TaskbarRect window, int left, int top)
-    {
-        return Math.Abs(window.Left - left) <= PositionTolerance
-            && Math.Abs(window.Top - top) <= PositionTolerance;
     }
 
     /// <summary>
@@ -782,13 +927,13 @@ internal sealed class TaskbarController : IDisposable
                 }
                 catch (Exception exception)
                 {
-                    Debug.WriteLine($"[TaskbarControl] 后台轮询异常：{exception.Message}");
+                    TaskbarDiagnosticLog.Write($"后台轮询异常：{exception.Message}");
                 }
             }
         }
         catch (Exception exception)
         {
-            Debug.WriteLine($"[TaskbarControl] 监视线程异常退出：{exception.Message}");
+            TaskbarDiagnosticLog.Write($"监视线程异常退出：{exception.Message}");
         }
     }
 
@@ -825,7 +970,7 @@ internal sealed class TaskbarController : IDisposable
         }
         catch (Exception exception)
         {
-            Debug.WriteLine($"[TaskbarControl] 等待监视线程退出异常：{exception.Message}");
+            TaskbarDiagnosticLog.Write($"等待监视线程退出异常：{exception.Message}");
         }
 
         if (joined)
@@ -834,8 +979,8 @@ internal sealed class TaskbarController : IDisposable
         }
         else
         {
-            // 超时未退出：线程已收到停止信号且受 _disposed/_hiddenMode 保护不会越过锁继续移动窗口。
-            Debug.WriteLine("[TaskbarControl] 监视线程未在超时内退出，已请求停止。");
+            // 超时未退出：线程已收到停止信号且受 _disposed/_hiddenMode 保护不会越过锁继续操作窗口。
+            TaskbarDiagnosticLog.Write("监视线程未在超时内退出，已请求停止。");
         }
     }
 
@@ -853,7 +998,7 @@ internal sealed class TaskbarController : IDisposable
 
     /// <summary>
     /// 稳定收起时采集的固定基准快照：原位置、窗口宽高、所属显示器矩形、贴靠边与当时可见厚度。
-    /// 基准一旦固定，后续 tick 不覆盖，仅在句柄消失、宽高/显示器/贴靠边变化或稳定收起位置被重置时丢弃重采。
+    /// 基准一旦固定，后续 tick 不覆盖，仅在句柄消失、宽高/显示器/贴靠边变化，或稳定收起到新位置时更新。
     /// </summary>
     /// <param name="OriginalLeft">基准原位置左边界。</param>
     /// <param name="OriginalTop">基准原位置上边界。</param>
@@ -861,7 +1006,7 @@ internal sealed class TaskbarController : IDisposable
     /// <param name="WindowHeight">基准采集时的窗口高度。</param>
     /// <param name="Monitor">基准采集时的所属显示器矩形（<c>rcMonitor</c>）。</param>
     /// <param name="Edge">基准采集时的贴靠边。</param>
-    /// <param name="OriginalThickness">基准采集时的可见厚度（移出距离）。</param>
+    /// <param name="OriginalThickness">基准采集时的可见厚度（用于确定贴边触区）。</param>
     private readonly record struct TaskbarBaseline(
         int OriginalLeft,
         int OriginalTop,
@@ -872,22 +1017,12 @@ internal sealed class TaskbarController : IDisposable
         int OriginalThickness);
 
     /// <summary>
-    /// 单个任务栏窗口的移出位置记录：成功移出后窗口左上角的绝对屏幕坐标。
-    /// </summary>
-    /// <param name="Left">移出后窗口左边界。</param>
-    /// <param name="Top">移出后窗口上边界。</param>
-    private readonly record struct TaskbarMove(int Left, int Top);
-
-    /// <summary>
-    /// 单个任务栏窗口的隐藏状态：固定基准快照、偏移记录、稳定性追踪与展开冷却计数。
+    /// 单个任务栏窗口的隐藏状态：固定基准快照、稳定性追踪、光标贴边驻留计数、Win 键宽限与裁剪记录。
     /// </summary>
     private sealed class TaskbarWindowState
     {
         /// <summary>稳定收起时采集的固定基准快照；未采集或已失效时为 <see langword="null"/>。</summary>
         public TaskbarBaseline? Baseline { get; set; }
-
-        /// <summary>移出位置记录；未移出或已清理时为 <see langword="null"/>。</summary>
-        public TaskbarMove? Moved { get; set; }
 
         /// <summary>上一次观察到的窗口矩形。</summary>
         public TaskbarRect LastRect { get; set; }
@@ -898,7 +1033,16 @@ internal sealed class TaskbarController : IDisposable
         /// <summary>窗口矩形连续保持不变的 tick 计数（达到 <see cref="StableTickCount"/> 视为稳定）。</summary>
         public int StableTicks { get; set; }
 
-        /// <summary>展开冷却剩余 tick 数；大于 0 时不采样、不移出。</summary>
-        public int CooldownTicks { get; set; }
+        /// <summary>光标在任务栏所在屏幕边缘连续停留的 tick 数。</summary>
+        public int EdgeDwellTicks { get; set; }
+
+        /// <summary>Win 键按下后剩余保持完整显示的宽限 tick 数。</summary>
+        public int WinKeyGraceTicks { get; set; }
+
+        /// <summary>上一次处理时窗口是否处于展开状态（仅用于诊断日志去重）。</summary>
+        public bool WasExpanded { get; set; }
+
+        /// <summary>窗口当前是否由本插件设置了裁剪区域（<c>SetWindowRgn</c> 成功且尚未清除）。</summary>
+        public bool RegionApplied { get; set; }
     }
 }

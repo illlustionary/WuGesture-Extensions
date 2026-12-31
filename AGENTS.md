@@ -8,7 +8,7 @@
 - 本仓库是 WuGesture 的扩展 monorepo：**一个目录 = 一个插件**，从设计上支持多个插件并存，各自构建、各自发版。
 - 宿主仓库负责：契约 SDK（`WuGesture.Extensibility`）、扩展加载器、扩展管理页、文档。
 - 本仓库不修改宿主代码；需要新的契约能力时，先向宿主仓库提 Issue/PR，再升级 SDK 版本。
-- 首个插件：`extensions/TaskbarControl/`，插件 ID `wugesture.taskbar-control`，负责「隐藏任务栏（Windows 10 自动隐藏任务栏残留边线隐藏：窗口连续稳定收起后按固定基准把任务栏窗口沿贴靠屏幕边缘向外移出可见厚度像素，动画中间帧与展开冷却期不采样、不移出，不裁剪窗口）/ 显示任务栏 / 切换」。仅适用于 Windows 10 且需先在系统设置开启「自动隐藏任务栏」（插件只读检测、不修改系统设置）；Windows 11 无需安装。
+- 首个插件：`extensions/TaskbarControl/`，插件 ID `wugesture.taskbar-control`，负责「隐藏任务栏（Windows 10 自动隐藏任务栏残留边线隐藏：窗口连续稳定收起后采集固定基准并用 `SetWindowRgn` 只裁掉任务栏窗口落在屏幕内的残留厚度，不移动/缩放/隐藏窗口、不裁四周，窗口始终可见且矩形由 explorer 管理；动画中间帧不采样、不裁剪；光标到达任务栏屏幕边缘并连续驻留、按 Win 键（含触发角瞬间模拟按键的只读预判）或 explorer 展开（Win 键/开始菜单）时清除裁剪区域交还 explorer；每 tick 校验并在被 explorer 重置后补设）/ 显示任务栏 / 切换」。仅适用于 Windows 10 且需先在系统设置开启「自动隐藏任务栏」（插件只读检测、不修改系统设置）；Windows 11 无需安装。
 
 ## 2. 许可与版权（硬约束）
 
@@ -104,7 +104,7 @@ WuGesture.Extensions/
 ## 5. 行为与安全
 
 - 本仓库插件在宿主进程内以**完全信任**方式运行；不得执行远程下载的代码，不得联网上报数据，不得静默修改注册表/系统设置。
-- **系统状态修改必须可逆**：实现 `IDisposable`，在宿主退出、插件被禁用或重载时恢复原状（例如把移出屏幕的任务栏窗口移回原位、重新显示任务栏、还原工作区）。
+- **系统状态修改必须可逆**：实现 `IDisposable`，在宿主退出、插件被禁用或重载时恢复原状（例如清除任务栏窗口的裁剪区域、还原工作区）。
 - 不要求管理员权限，除非功能必需，并在 `extension.json` / README 中声明。
 - 动作入口内可用 `try/catch` 做清理与记录，但**必须重新抛出异常**（`throw;`），由宿主 `ExtensionManager.TryExecute` 捕获、记录日志（`extension-execute-failed`）并转为失败结果（`success=false`，错误信息取 `GetBaseException().Message`）；业务失败（例如找不到目标窗口）同样以抛异常表达（可用 `InvalidOperationException`），不得用返回值静默失败；`Dispose()` 仍不得抛异常，恢复逻辑内部自行 `try/catch` 后仅 `Debug.WriteLine`；长耗时操作不得阻塞宿主 UI 线程。
 - 动作可能由手势、边缘操作或宿主扩展页手动执行（`invoke-extension-action`）；手动执行时 `ExtensionActionContext.TargetWindow` 为 `IntPtr.Zero`，`CursorX/CursorY` 为当前光标坐标；动作必须容忍无目标窗口、可重复调用且幂等，不得依赖手势上下文；系统状态恢复仍由 `Dispose` 负责。`ShowToast` 在 v1 三条入口（手势、边缘操作、扩展页手动执行）均由宿主传 `null`，字段保留给后续版本；动作不应依赖它做失败反馈或成功提示。

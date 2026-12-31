@@ -9,8 +9,8 @@ namespace WuGesture.Extensions.Tests;
 
 /// <summary>
 /// 默认 Win32 原生实现的回归测试：校验 <see cref="Win32TaskbarNative"/> 的所有 <c>DllImport</c>
-/// 入口点在各自声明的 DLL（user32.dll / shell32.dll）中真实存在且映射正确，
-/// 并冒烟验证真实只读调用（枚举、自动隐藏状态查询、光标查询、窗口/显示器矩形查询）可正常工作且不抛异常，
+/// 入口点在各自声明的 DLL（user32.dll / gdi32.dll / shell32.dll）中真实存在且映射正确，
+/// 并冒烟验证真实只读调用（枚举、自动隐藏状态查询、光标查询、Win 键查询、窗口/显示器矩形查询）可正常工作且不抛异常，
 /// 防止入口点名写错（例如仅带 <c>Native</c> 后缀的托管方法名）在运行时才以
 /// <see cref="EntryPointNotFoundException"/> 暴露。测试只读，不移动任何真实任务栏窗口。
 /// </summary>
@@ -23,8 +23,13 @@ public sealed class Win32TaskbarNativeTests
         ("GetWindowRectNative", "user32.dll", "GetWindowRect"),
         ("MonitorFromWindowNative", "user32.dll", "MonitorFromWindow"),
         ("GetMonitorInfoNative", "user32.dll", "GetMonitorInfoW"),
-        ("SetWindowPosNative", "user32.dll", "SetWindowPos"),
+        ("SetWindowRgnNative", "user32.dll", "SetWindowRgn"),
+        ("GetWindowRgnNative", "user32.dll", "GetWindowRgn"),
+        ("GetAsyncKeyStateNative", "user32.dll", "GetAsyncKeyState"),
         ("GetCursorPosNative", "user32.dll", "GetCursorPos"),
+        ("CreateRectRgnNative", "gdi32.dll", "CreateRectRgn"),
+        ("GetRgnBoxNative", "gdi32.dll", "GetRgnBox"),
+        ("DeleteObjectNative", "gdi32.dll", "DeleteObject"),
         ("SHAppBarMessageNative", "shell32.dll", "SHAppBarMessage"),
     ];
 
@@ -73,8 +78,8 @@ public sealed class Win32TaskbarNativeTests
                 Assert.Equal(expected.ExportName, resolved);
             }
 
-            // 关键导出显式列出，确保新方案依赖的窗口移动与光标查询入口不会漏测。
-            foreach (var exportName in new[] { "SetWindowPos", "GetCursorPos", "GetMonitorInfoW", "GetClassNameW" })
+            // 关键导出显式列出，确保新方案依赖的窗口区域裁剪、区域校验、Win 键预判与光标查询入口不会漏测。
+            foreach (var exportName in new[] { "SetWindowRgn", "GetWindowRgn", "GetRgnBox", "CreateRectRgn", "DeleteObject", "GetAsyncKeyState", "GetCursorPos", "GetMonitorInfoW", "GetClassNameW" })
             {
                 Assert.Contains(ExpectedImports, import => string.Equals(import.ExportName, exportName, StringComparison.Ordinal));
             }
@@ -91,7 +96,7 @@ public sealed class Win32TaskbarNativeTests
     [Fact]
     public void FindTaskbarWindowsReturnsNonNullListWithoutThrowing()
     {
-        // 只读取并枚举任务栏窗口，不调用 MoveTaskbarWindow，避免影响运行测试的桌面环境。
+        // 只读取并枚举任务栏窗口，不调用 SetTaskbarWindowRegion，避免影响运行测试的桌面环境。
         var native = new Win32TaskbarNative();
         IReadOnlyList<TaskbarWindow>? windows = null;
 
@@ -126,6 +131,37 @@ public sealed class Win32TaskbarNativeTests
 
         Assert.Null(exception);
         Assert.NotNull(position);
+    }
+
+    [Fact]
+    public void IsWindowsKeyPressedReturnsBoolWithoutThrowing()
+    {
+        // 只读查询左/右 Win 键状态（含「自上次查询以来按过」低位）；不断言具体值，避免受桌面环境影响。
+        var native = new Win32TaskbarNative();
+        bool? result = null;
+
+        var exception = Record.Exception(() => result = native.IsWindowsKeyPressed());
+
+        Assert.Null(exception);
+        Assert.NotNull(result);
+    }
+
+    [Fact]
+    public void TryGetTaskbarWindowRecognizesDiscoveredWindowsAndRejectsZeroHandle()
+    {
+        // 仅对真实找到的任务栏窗口做只读类名校验；没有任务栏窗口（如无桌面会话）时直接通过。
+        var native = new Win32TaskbarNative();
+        var windows = native.FindTaskbarWindows();
+
+        Assert.False(native.TryGetTaskbarWindow(IntPtr.Zero, out _));
+        foreach (var window in windows)
+        {
+            var recognized = native.TryGetTaskbarWindow(window.Handle, out var cached);
+
+            Assert.True(recognized, $"无法识别任务栏窗口 0x{window.Handle.ToInt64():X}。");
+            Assert.Equal(window.Handle, cached.Handle);
+            Assert.Equal(window.IsPrimary, cached.IsPrimary);
+        }
     }
 
     [Fact]

@@ -18,9 +18,9 @@ WuGesture 的扩展 monorepo：**一个目录 = 一个插件**，每个插件独
 
 | 插件 ID | 名称 | 当前版本 | 最低宿主版本 | 许可 | 目录 |
 | --- | --- | --- | --- | --- | --- |
-| `wugesture.taskbar-control` | 任务栏控制 | 1.1.4 | 1.18.0 | AGPL-3.0-only | `extensions/TaskbarControl/` |
+| `wugesture.taskbar-control` | 任务栏控制 | 1.1.7 | 1.18.0 | AGPL-3.0-only | `extensions/TaskbarControl/` |
 
-> 任务栏控制 1.1.4 仅适用于 **Windows 10**，且需先在 Windows「设置 → 个性化 → 任务栏」中开启「自动隐藏任务栏」（插件只读检测，不修改系统设置）；进入隐藏模式后，在窗口连续稳定收起时按固定基准沿贴靠边缘向外移出可见厚度（通常 2px，不裁剪窗口、不改任务栏形状），动画中间帧与展开冷却期不采样、不移出，鼠标贴边、按 Win 键或打开开始菜单时自动完整显示，收起稳定后恢复隐藏。Windows 11 默认自动隐藏任务栏已无残留白线，**无需安装本插件**，直接使用系统自带自动隐藏即可。
+> 任务栏控制 1.1.7 仅适用于 **Windows 10**，且需先在 Windows「设置 → 个性化 → 任务栏」中开启「自动隐藏任务栏」（插件只读检测，不修改系统设置）；进入隐藏模式后，窗口连续稳定收起时采集基准并用 `SetWindowRgn` 只裁掉任务栏窗口落在屏幕内的残留边线（不移动/缩放/隐藏窗口、不裁四周，窗口始终可见且矩形由 explorer 管理），任意全屏遮罩/覆盖层切换时 explorer 重置窗口矩形也不会露出残留白线；光标到达任务栏所在屏幕边缘并连续驻留、按 Win 键（含触发角瞬间模拟按键的只读预判）或打开开始菜单（explorer 展开任务栏）时清除裁剪区域完整显示，收起回基准后再次裁剪；每 tick 只读校验区域并在被 explorer 重置后补设，开始菜单打开期间枚举不到任务栏窗口时按已知句柄继续处理；支持可选本地诊断日志。Windows 11 默认自动隐藏任务栏已无残留白线，**无需安装本插件**，直接使用系统自带自动隐藏即可。
 
 各插件的功能、动作列表、系统影响与限制见对应目录的 `README.md`。
 
@@ -124,11 +124,11 @@ pwsh -NoProfile -File scripts/pack.ps1
 3. 校验构建输出目录**不包含** `WuGesture.Extensibility.dll`（SDK 由宿主在运行时提供，发现即报错退出并提示检查 `ProjectReference` 的 `<Private>false</Private>`）；
 4. 将 `<entryAssembly>`、`extension.json`、`README.md` 放入以 `<id>` 命名的顶层文件夹后再压缩，输出 `artifacts/<id>-<version>.zip`；**zip 根目录只有一个 `<id>/` 文件夹**（如 `wugesture.taskbar-control/`），不包含 SDK dll。
 
-例如：`artifacts/wugesture.taskbar-control-1.1.4.zip`（新结构，zip 根目录自带 `wugesture.taskbar-control/` 顶层文件夹）；已发布的 `artifacts/wugesture.taskbar-control-1.0.0.zip` 为旧结构例外（见下文「安装插件」）。
+例如：`artifacts/wugesture.taskbar-control-1.1.7.zip`（新结构，zip 根目录自带 `wugesture.taskbar-control/` 顶层文件夹）；已发布的 `artifacts/wugesture.taskbar-control-1.0.0.zip` 为旧结构例外（见下文「安装插件」）。
 
 ## 安装插件
 
-**新结构（自 v1.0.1 起，含 1.1.0、1.1.1、1.1.2、1.1.3、1.1.4；zip 自带 `<id>/` 顶层文件夹）**：
+**新结构（自 v1.0.1 起，含 1.1.0、1.1.1、1.1.2、1.1.3、1.1.4、1.1.7；1.1.5、1.1.6 为未发布的内部迭代，已并入 1.1.7；zip 自带 `<id>/` 顶层文件夹）**：
 
 1. 获取对应版本的 `<id>-<version>.zip`（如来自 GitHub Release）。
 2. 直接把 zip 解压到扩展根目录，**无需手动创建 `<id>` 子目录**：
